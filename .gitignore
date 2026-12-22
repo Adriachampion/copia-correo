@@ -1,0 +1,10 @@
+__pycache__/
+*.eml
+cuentas*.txt
+claves*.txt
+.venv/
+build/
+dist/
+*.spec
+docs/mockup/mockup.html
+herramientas/

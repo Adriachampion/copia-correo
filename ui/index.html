@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es" data-brand="ts">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; img-src 'self' data:">
+<title>Copia de correo</title>
+<link rel="stylesheet" href="marca.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <img src="logo.svg" alt="Thebits">
+  <span class="fila"><button class="btn claro" id="opinar" type="button">Danos tu opinión</button>
+  <button class="btn claro" id="ayuda" type="button">Ayuda</button></span>
+</header>
+<main id="app"></main>
+
+<dialog id="dlg-ayuda" aria-labelledby="t-ayuda">
+  <h2 id="t-ayuda">¿Te echamos una mano?</h2>
+  <p>Escríbenos a<br><span class="correo-ayuda">hola@thebits.net</span></p>
+  <div class="fila centro">
+    <button class="btn naranja" type="button" id="escribir">Escribir un correo</button>
+    <button class="btn claro" type="button" id="copiar-correo">Copiar dirección</button>
+    <button class="enlace" type="button" data-cerrar>Cerrar</button>
+  </div>
+  <p class="quieta">Copia de correo <span id="version"></span> · <button class="enlace" type="button" id="registro">Abrir el registro de errores</button><span id="e-registro" role="status"></span></p>
+  <p class="quieta">Para encontrar tu servidor, la contraseña se prueba primero en el de Thebits y después en el de tu dominio, siempre con conexión cifrada.</p>
+</dialog>
+
+<dialog id="dlg-opinion" aria-labelledby="t-opinion">
+  <h2 id="t-opinion">¿Qué mejorarías?</h2>
+  <label class="campo" for="i-opinion" style="text-align:left">Tu opinión, una idea o un fallo</label>
+  <textarea id="i-opinion" rows="5" maxlength="1500"></textarea>
+  <p class="quieta" id="e-opinion" role="status" style="margin-bottom:12px">Se abre tu correo con el mensaje para hola@thebits.net. No se envía nada solo.</p>
+  <div class="fila centro">
+    <button class="btn naranja" type="button" id="enviar-opinion">Abrir mi correo para enviarlo</button>
+    <button class="btn claro" type="button" id="copiar-opinion">Copiar texto</button>
+    <button class="enlace" type="button" data-cerrar>Cerrar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-correo" aria-labelledby="v-asunto">
+  <h2 id="v-asunto"></h2>
+  <p id="v-datos"></p>
+  <div id="v-texto" tabindex="0"></div>
+  <p class="error" id="v-fallo" role="alert" hidden></p>
+  <div class="fila centro">
+    <button class="btn naranja" type="button" id="v-restaurar">Restaurar este correo</button>
+    <button class="btn claro" type="button" id="v-abrir">Abrir archivo</button>
+    <button class="enlace" type="button" data-cerrar>Cerrar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-pregunta" aria-labelledby="t-pregunta">
+  <h2 id="t-pregunta"></h2>
+  <p id="p-pregunta"></p>
+  <form method="dialog">
+    <label class="campo" id="c-pregunta" hidden style="text-align:left">Contraseña<input type="password" id="i-pregunta" autocomplete="off"></label>
+    <div class="fila centro">
+      <button class="btn naranja" value="si" id="si-pregunta"></button>
+      <button class="btn claro" value="no" id="no-pregunta" formnovalidate>Volver</button>
+    </div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
