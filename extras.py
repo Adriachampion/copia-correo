@@ -163,12 +163,15 @@ def mudar(origen, destino, cambiar, parar=None, avance=None):
     archivos = [Path(r) / n for r, _, nombres in os.walk(origen) for n in nombres]
     if shutil.disk_usage(destino.parent).free < sum(a.stat().st_size for a in archivos) * 1.02:
         raise ValueError("No hay sitio suficiente allí.")
+    # se copia con otro nombre y solo al final toma el bueno: si se corta, se reintenta
+    provisional = destino.with_name(destino.name + ".moviendo")
+    shutil.rmtree(provisional, ignore_errors=True)
     try:
-        destino.mkdir()
+        provisional.mkdir()
         for n, de in enumerate(archivos, 1):
             if parar and parar():
                 raise cc.Cancelado()
-            a = destino / de.relative_to(origen)
+            a = provisional / de.relative_to(origen)
             a.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(de, a)
             with open(a, "r+b") as escrito:
@@ -177,8 +180,10 @@ def mudar(origen, destino, cambiar, parar=None, avance=None):
                 raise ValueError("Lo copiado no coincide: el disco de destino falla.")
             if avance:
                 avance(n, len(archivos))
+        os.replace(provisional, destino)
         cambiar()
     except BaseException:
+        shutil.rmtree(provisional, ignore_errors=True)
         shutil.rmtree(destino, ignore_errors=True)  # la original está intacta
         raise
     entera = True

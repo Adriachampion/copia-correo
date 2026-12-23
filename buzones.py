@@ -148,8 +148,8 @@ def eliminar(ident):
 
 
 PREFERENCIAS = {"menu": "iconos", "tema": "sistema", "destino": "", "arranque": False, "ocultos": [],
-                "secciones": [], "plegadas": [], "colores": {}, "segunda": "", "limite": 0, "aviso_gb": 0,
-                "avisar_version": True,
+                "secciones": [], "secciones_solas": [], "plegadas": [], "colores": {}, "segunda": "", "limite": 0, "aviso_gb": 0,
+                "avisar_version": True, "importados": [],
                 "franja_desde": "", "franja_hasta": "", "bandeja": False, "migracion": {}}
 
 
@@ -165,6 +165,13 @@ def preferencias():
 def preferir(**cambios):
     with cambiando():
         cc.escribir_json(carpeta_datos() / "preferencias.json", {**preferencias(), **cambios})
+
+
+def cambiar_preferencia(nombre, funcion):
+    """Leer y escribir una preferencia sin que otro la cambie en medio."""
+    with cambiando():
+        todas = preferencias()
+        cc.escribir_json(carpeta_datos() / "preferencias.json", {**todas, nombre: funcion(todas[nombre])})
 
 
 def nuevo_id():

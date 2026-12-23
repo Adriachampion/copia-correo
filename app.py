@@ -63,7 +63,8 @@ def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia,
             bz.actualizar(ident, ultima={**resultado, "fecha": bz.datetime.now().isoformat()})
         else:
             resultado = hacer(ident, clave)
-    except app_api.Aviso:
+    except app_api.Aviso as aviso:
+        registro.log.info("copia programada sin hacer: %s", aviso)
         return 0  # ya hay otra copia de este buzón en marcha
     except Exception as error:  # sin ventana no hay nadie que vea un volcado
         registro.log.exception("copia programada")
@@ -172,16 +173,18 @@ def ventana(minimizada=False):
             return False
         if not api.estado_trabajo().get("activo"):
             return True
-        if api.estado_trabajo()["tipo"] == "liberar":
+        if api.estado_trabajo()["tipo"] in ("liberar", "mover", "importar"):
             if icono:
                 icono.saliendo = False
-            # cortar un borrado a medias dejaría correos marcados: parar y esperar
+            # cortarlos a medias deja correos marcados o una copia a medio mover
+            haciendo = {"mover": "moviendo una copia", "importar": "importando correo"}.get(
+                api.estado_trabajo()["tipo"], "liberando espacio")
             if api._ventana.create_confirmation_dialog(
-                    TITULO, "Se está liberando espacio. ¿Pararlo? Podrás cerrar en unos segundos."):
+                    TITULO, f"Se está {haciendo}. ¿Pararlo? Podrás cerrar en unos segundos."):
                 api.cancelar()
             return False
-        que = {"copia": "una copia", "restauracion": "una restauración",
-               "restaurar_varias": "una restauración", "comprobacion": "una comprobación",
+        que = {"copia": "una copia", "restauracion": "una recuperación",
+               "restaurar_varias": "una recuperación", "comprobacion": "una comprobación",
                "todos": "una copia", "archivo": "una copia final",
                "segunda": "una segunda copia", "comparar": "una comparación"}.get(api.estado_trabajo()["tipo"], "un trabajo")
         if api._ventana.create_confirmation_dialog(

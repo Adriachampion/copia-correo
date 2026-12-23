@@ -24,6 +24,7 @@ import dav
 import extras
 import extras_api
 import historial
+import importar
 import liberar as lb
 import registro
 import tareas
@@ -89,6 +90,12 @@ def carpeta_legible(nombre):
 
 def clave_guardada(buzon, memoria):
     return memoria.get(buzon["id"]) or almacen.leer(buzon["servidor"], buzon["usuario"])
+
+
+def mismo_sitio(sitio, buzon):
+    """El servidor es del dominio del correo o del de su servidor de correo."""
+    propios = {buzon["correo"].rpartition("@")[2], ".".join(buzon["servidor"].split(".")[-2:])}
+    return any(sitio.lower() == d.lower() or sitio.lower().endswith("." + d.lower()) for d in propios)
 
 
 def ruta_larga(ruta):
@@ -457,6 +464,9 @@ class Api(extras_api.Extras):
                           "citas": b.get("citas", buena.get("calendarios")),
                           "semanas": por_semanas(sucesos)})
         preferencias = bz.preferencias()
+        ocupadas = {b["seccion"] for b in lista}
+        preferencias["secciones"] = [s for s in preferencias["secciones"]
+                                     if s in ocupadas or s not in preferencias["secciones_solas"]]
         destino = preferencias["destino"] or bz.destino_por_defecto()
         actividad.sort(key=lambda s: str(s.get("fecha", "")), reverse=True)
         return {"buzones": lista, "destino": destino, "ayuda": AYUDA, "version": VERSION,
@@ -464,6 +474,7 @@ class Api(extras_api.Extras):
                 "libre": libre_en_disco(destino), "actividad": actividad[:100],
                 "lleno_el": extras.llenado((historial.leer(b["id"]) for b in lista
                                             if not b.get("archivado")), libre_en_disco(destino)),
+                "importados": self._importados(),
                 "semanas": [d.isoformat() for d in lunes()]}
 
     _ultima = staticmethod(pedir_ultima)
@@ -533,7 +544,7 @@ class Api(extras_api.Extras):
             return {"error": "Ese buzón ya no está."}
         clave = clave_guardada(buzon, self._claves)
         if not clave:
-            return {"error": "No hay contraseña guardada: escríbela en «Datos del buzón»."}
+            return {"error": "No hay contraseña guardada: escríbela en «Contraseña nueva», en el buzón, y pulsa «Guardar»."}
         try:
             abrir_sesion(buzon, clave, self._conexion).cerrar()
         except (Aviso, OSError, RuntimeError, imaplib.IMAP4.error, EOFError) as error:
@@ -692,11 +703,16 @@ class Api(extras_api.Extras):
             if datos.get("confirmado") is not True:
                 return {"confirmar": {"correos": previsto, "bytes": octetos}}
         agenda = dict(buzon.get("agenda") or {})
+        anterior = dict(agenda)
         for tipo in dav.TIPOS:
             if tipo in datos:
                 agenda[tipo] = str(datos[tipo] or "").strip()
                 if agenda[tipo] and not agenda[tipo].startswith("https://"):
                     return {"error": "Las direcciones de contactos y calendario empiezan por https://"}
+                if agenda[tipo] and agenda[tipo] != anterior.get(tipo) and datos.get("sitio_confirmado") is not True:
+                    sitio = urlsplit(agenda[tipo]).hostname or ""
+                    if not mismo_sitio(sitio, buzon):
+                        return {"confirmar_sitio": sitio}
         try:
             if clave:
                 abrir_sesion(buzon, clave, self._conexion).cerrar()
@@ -756,8 +772,13 @@ class Api(extras_api.Extras):
             if not buzon:
                 continue
             r = {}
-            if que != "quitar" and (bz.carpeta_de(buzon) / "resumen.json").is_file():
-                r = self.borrar_copia(buzon["id"])
+            if que != "quitar":
+                carpeta = ruta_larga(bz.carpeta_de(buzon))
+                if (carpeta / "resumen.json").is_file() or extras_api.lo_copiado(carpeta):
+                    r = self.borrar_copia(buzon["id"])
+                elif buzon.get("ultima_correcta") or buzon.get("liberados"):
+                    r = {"error": "no vemos su copia, así que no se ha borrado. "
+                                  "¿Está conectado el disco?"}
             if que != "borrar" and not r.get("error"):
                 r = self.quitar(buzon["id"])
             if r.get("error"):
@@ -765,6 +786,81 @@ class Api(extras_api.Extras):
             else:
                 hechos += 1
         return {"hechos": hechos, **({"error": " ".join(fallos)} if fallos else {})}
+
+    # --- correo guardado en archivos -----------------------------------------
+    def _importados(self):
+        salida = []
+        for i in bz.preferencias()["importados"]:
+            try:
+                carpeta = Path(bz.en_su_unidad(i["carpeta"]))
+                salida.append({"id": str(i["id"]), "correo": str(i["nombre"]), "carpeta": str(carpeta),
+                               "fecha": str(i["fecha"]), "correos": int(i["correos"]),
+                               "esta": (carpeta / "resumen.json").is_file()})
+            except (KeyError, TypeError, ValueError, OSError):
+                continue
+        return salida
+
+    def importar_correo(self, de_carpeta=False):
+        """El archivo se elige aquí, en el diálogo de Windows: la pantalla no puede
+        pedir que se lea una ruta cualquiera."""
+        if not self._ventana:
+            return {"nada": True}
+        import webview
+        if de_carpeta is True:
+            elegido = self._ventana.create_file_dialog(webview.FileDialog.FOLDER)
+        else:
+            elegido = self._ventana.create_file_dialog(
+                webview.FileDialog.OPEN, file_types=("Correo (*.pst;*.ost;*.mbox;*.eml)", "Todos (*.*)"))
+        return self._importar(elegido[0]) if elegido else {"nada": True}
+
+    def _importar(self, ruta):
+        ruta = Path(ruta)
+        base = Path(bz.preferencias()["destino"] or bz.destino_por_defecto()) / "Importados"
+        destino = extras.sin_pisar(base / extras.nombre_seguro(ruta.name))
+        nombre = destino.name
+
+        def funcion(progreso, parar):
+            try:
+                r = importar.importar(ruta, destino, progreso, parar)
+            except importar.NoValido as error:
+                return {"estado": "problemas", "correos": 0, "problemas": [str(error)]}
+            except (OSError, cc.ErrorDisco):
+                log.exception("importar")
+                return {"estado": "problemas", "correos": 0,
+                        "problemas": ["No se ha podido leer o guardar. Mira que quede sitio en el disco."]}
+            if not r["correos"]:
+                return {"estado": "cancelada", "correos": 0, "problemas": []}
+            ident = json.loads((destino / "resumen.json").read_text(encoding="utf-8"))["importado"]["id"]
+            nuevo = {"id": ident, "nombre": nombre, "carpeta": str(destino), "correos": r["correos"],
+                     "fecha": date.today().isoformat()}
+            bz.cambiar_preferencia("importados", lambda lista: lista + [nuevo])
+            problemas = ([f"{r['fallos']} correos estaban dañados o no se han podido leer."]
+                         if r["fallos"] else [])
+            if r["adjuntos"]:
+                problemas.append(f"{r['adjuntos']} adjuntos no se han podido sacar (suelen ser correos "
+                                 "reenviados dentro de otro). Ábrelos en Outlook.")
+            return {"estado": "cancelada" if r["cancelado"] else "bien", "correos": r["correos"],
+                    "problemas": problemas, "importado": ident}
+
+        return self._lanzar({"tipo": "importar", "correo": nombre}, funcion)
+
+    def quitar_importado(self, ident, borrar=False):
+        """Lo saca de la lista y, si se pide, borra lo convertido. El original no se toca."""
+        hallado = next((i for i in self._importados() if i["id"] == ident), None)
+        if not hallado:
+            return {}
+        carpeta = Path(hallado["carpeta"])
+        if borrar is True and hallado["esta"]:
+            try:
+                marca = json.loads((carpeta / "resumen.json").read_text(encoding="utf-8"))["importado"]["id"]
+                if marca != ident:
+                    return {"error": "Esa carpeta ya no es la que se importó: no se ha borrado nada."}
+                extras_api.borrar_lo_copiado(carpeta)
+            except (OSError, ValueError, KeyError, TypeError):
+                log.exception("borrar importado")
+                return {"error": "No se ha podido borrar. Cierra lo que esté usando la carpeta."}
+        bz.cambiar_preferencia("importados", lambda lista: [i for i in lista if i.get("id") != ident])
+        return {}
 
     # --- copiar y restaurar --------------------------------------------------
     def _lanzar(self, datos, funcion):
@@ -880,7 +976,11 @@ class Api(extras_api.Extras):
                         r = {"error": "Hay dos cuentas con esa dirección: cambia la contraseña "
                                       "desde sus ajustes."}
                     elif ya:
-                        r = self.ajustes(ya["id"], {**comunes, "clave": clave})
+                        cambios = {**comunes, "clave": clave}
+                        if cambios["repetir"] not in bz.PERIODOS or cambios["repetir"] == "no":
+                            # sin repetición elegida, cada una sigue como estaba
+                            cambios.update(repetir=ya["repetir"], hora=ya["hora"])
+                        r = self.ajustes(ya["id"], cambios)
                         r = r if "error" in r else {"id": ya["id"]}
                     else:
                         r = self._alta({**comunes, "correo": correo, "clave": clave})
@@ -1105,7 +1205,7 @@ class Api(extras_api.Extras):
                 # lo restaurado es antiguo: la limpieza se lo volvería a llevar
                 bz.actualizar(guardado["id"], limpieza=0, limpieza_previsto=None)
                 avisos.append("La limpieza automática queda desactivada para que no vuelva a "
-                              "borrar lo restaurado. Puedes activarla en Ajustes.")
+                              "borrar lo recuperado. Puedes activarla en el buzón, en «Copia automática».")
             destino = "destino-" + hashlib.sha1(correo.encode()).hexdigest()[:12]
             try:
                 with bz.bloqueo(destino), (bz.bloqueo(guardado["id"]) if guardado
@@ -1114,9 +1214,9 @@ class Api(extras_api.Extras):
                         sesion, ruta_larga(origen), aviso=avisos.append, solo_ultima=solo_ultima,
                         progreso=progreso, parar=parar, solo=solo, entre=entre)
             except bz.Ocupado:
-                return {"estado": "fallo", "problemas": ["Ya se está restaurando en ese buzón."]}
+                return {"estado": "fallo", "problemas": ["Ya se está recuperando correo en ese buzón."]}
             except cc.Cancelado:
-                return {"estado": "cancelada", "problemas": ["Has parado la restauración."]}
+                return {"estado": "cancelada", "problemas": ["Has parado la recuperación."]}
             finally:
                 sesion.cerrar()
             agenda = {"problemas": []}
@@ -1130,7 +1230,7 @@ class Api(extras_api.Extras):
                         ruta_larga(origen), correo, candidato, escritas, parar)
                 except Exception:  # noqa: BLE001 - el correo ya está restaurado
                     log.exception("restaurar agenda")
-                    agenda = {"problemas": ["No se han podido restaurar contactos y calendarios."]}
+                    agenda = {"problemas": ["No se han podido recuperar contactos y calendarios."]}
             if (subidos and guardado and guardado.get("liberados")
                     and ruta_larga(origen) == ruta_larga(bz.carpeta_de(guardado))):
                 vueltos = min(subidos, guardado["liberados"])
@@ -1361,6 +1461,7 @@ class Api(extras_api.Extras):
                               str(datos.get("dir", "")), str(datos.get("clave", "")))
         if not ruta:
             return {"error": "Ese correo ya no está en la copia."}
+        extras.marcar_de_internet(ruta)  # que Windows y Outlook lo traten como ajeno
         try:
             os.startfile(ruta)
         except OSError:

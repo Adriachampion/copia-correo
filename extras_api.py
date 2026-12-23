@@ -29,6 +29,27 @@ def larga(ruta):
     return Path("\\\\?\\UNC\\" + ruta[2:] if ruta.startswith("\\\\") else "\\\\?\\" + ruta)
 
 
+def lo_copiado(carpeta):
+    """Las subcarpetas que puso el programa dentro de una copia."""
+    if not carpeta.is_dir():
+        return []
+    return [s for s in carpeta.iterdir()
+            if s.is_dir() and (s.name == dav.CARPETA or (s / "carpeta.json").is_file())]
+
+
+def borrar_lo_copiado(carpeta):
+    """carpeta.json y resumen.json se borran los últimos: si algo está en uso y
+    falla a medias, se puede volver a intentar."""
+    for sitio in lo_copiado(carpeta):
+        for dentro in sitio.iterdir():
+            if dentro.name != "carpeta.json":
+                shutil.rmtree(dentro) if dentro.is_dir() else dentro.unlink()
+        shutil.rmtree(sitio)
+    (carpeta / "resumen.json").unlink(missing_ok=True)
+    if carpeta.is_dir() and not any(carpeta.iterdir()):
+        carpeta.rmdir()
+
+
 def seccion_de(buzon):
     """La «empresa» de la 1.2 pasa a ser la sección."""
     return str(buzon.get("seccion", buzon.get("empresa", "")))
@@ -150,7 +171,11 @@ class Extras:
                     if seccion and seccion not in secciones:
                         secciones.append(seccion)
             bz.guardar(lista)
-        bz.preferir(secciones=secciones)
+        antes = bz.preferencias()
+        a_mano = {b["seccion"] for b in lista if b.get("seccion")}
+        a_mano |= set(antes["secciones"]) - set(antes["secciones_solas"])
+        solas = set(antes["secciones_solas"]) | (set(solas.values()) - a_mano)
+        bz.preferir(secciones=secciones, secciones_solas=[s for s in secciones if s in solas])
         return {}
 
     def etiquetar(self, ident, datos):
@@ -307,7 +332,7 @@ class Extras:
         buzon, carpeta = self._de(ident)
         if not buzon:
             return {"error": "Ese buzón ya no está."}
-        if not (carpeta / "resumen.json").is_file():
+        if not ((carpeta / "resumen.json").is_file() or lo_copiado(carpeta)):
             return {"error": "No encontramos la carpeta de la copia."}
         if any(b["id"] != ident and larga(bz.carpeta_de(b)) == carpeta for b in bz.cargar()):
             return {"error": "Otro buzón usa la misma carpeta: quítalo antes."}
@@ -316,12 +341,7 @@ class Extras:
                 # primero se deja de copiar: si no, la tarea la volvería a bajar
                 self._programar(ident, "no", "")
                 bz.actualizar(ident, repetir="no", limpieza=0)
-                (carpeta / "resumen.json").unlink()
-                for sitio in carpeta.iterdir():
-                    if sitio.is_dir() and (sitio.name == dav.CARPETA or (sitio / "carpeta.json").is_file()):
-                        shutil.rmtree(sitio)
-                if not any(carpeta.iterdir()):
-                    carpeta.rmdir()
+                borrar_lo_copiado(carpeta)
                 bz.actualizar(ident, ultima=None, ultima_correcta="", correos_correctos=0,
                               bytes_correctos=0, contactos=None, citas=None, liberados=0,
                               ensayo=None, alerta=None, por_vencer=None, en_servidor=None)
@@ -356,11 +376,20 @@ class Extras:
         if segunda and (extras.dentro(destino, segunda) or extras.dentro(segunda, destino)):
             return {"error": "Esa carpeta es la de la segunda copia: elige otra."}
         lista = self._por_mover(destino, ident)
+        nuevas = {os.path.normcase(os.path.abspath(os.path.join(destino, bz.carpeta_de(b).name)))
+                  for b in lista}
+        movidos = {b["id"] for b in lista}
+        if any(os.path.normcase(os.path.abspath(bz.carpeta_de(b))) in nuevas
+               for b in bz.cargar() if b["id"] not in movidos):
+            return {"error": "Allí ya guarda su copia otro buzón: elige otra carpeta."}
+        # los que tenían copia y ahora no se ve (disco sin conectar) se dicen al final
+        sin_ver = [b for b in bz.cargar() if ident in (None, b["id"]) and b.get("ultima_correcta")
+                   and not (larga(bz.carpeta_de(b)) / "resumen.json").is_file()]
         if any(extras.dentro(destino, bz.carpeta_de(b)) for b in bz.cargar()):
             return {"error": "Esa carpeta está dentro de una copia: elige otra."}
         if ident is None:
             bz.preferir(destino=destino)  # las copias nuevas, también
-        if not lista:
+        if not lista and not sin_ver:
             return {"error": "No hay ninguna copia que mover."}
 
         def funcion(progreso, parar):
@@ -390,7 +419,10 @@ class Extras:
                     problema = "No se ha movido: no se puede leer o escribir. Sigue donde estaba."
                 hechos.append({"id": b["id"], "correo": b["correo"], "problema": problema,
                                "estado": "problemas" if problema else "bien"})
-            bien = len(hechos) == len(lista) and all(h["estado"] == "bien" for h in hechos)
+            hechos += [{"id": b["id"], "correo": b["correo"], "estado": "problemas",
+                        "problema": "No se ha movido: no vemos su copia. ¿Está conectado el disco?"}
+                       for b in sin_ver]
+            bien = len(hechos) == len(lista) + len(sin_ver) and all(h["estado"] == "bien" for h in hechos)
             return {"estado": "cancelada" if parar() else "bien" if bien else "problemas",
                     "buzones": hechos, "sin_clave": []}
 
@@ -455,6 +487,8 @@ class Extras:
             estado = ("Archivado" if b.get("archivado") else "Sin copia" if not ultima
                       else "Por revisar" if mal else "A salvo")
             correos = b.get("correos_correctos")
+            if correos is not None:
+                correos += b.get("liberados") or 0
             filas.append((b["correo"], estado, "/".join(ultima.split("-")[::-1]) if ultima else "—",
                           "—" if correos is None else correos, bien, len(sucesos) - bien))
             ensayo = b.get("ensayo") or {}

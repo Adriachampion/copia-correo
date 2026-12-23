@@ -26,16 +26,17 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 |---|---|
 | ![Añadir un buzón](docs/capturas/alta.png) | **Copia** todas las carpetas a archivos `.eml`, que abren Outlook o Thunderbird. Una vez o cada día, semana o mes. |
 | ![Buscar en la copia](docs/capturas/buscar.png) | **Busca** en la copia por persona, dirección o asunto, también lo que ya borraste. |
-| ![Confirmar antes de restaurar](docs/capturas/restaurar.png) | **Restaura** todo, una carpeta o un solo correo. No borra ni duplica. |
+| ![Confirmar antes de recuperar](docs/capturas/restaurar.png) | **Recupera** todo, una carpeta o un solo correo. No borra ni duplica. |
 
+- **Importa** correo de archivos PST y OST de Outlook, MBOX o EML, para verlo, buscarlo y recuperarlo como una copia.
 - **Comprueba** cada archivo guardado y avisa si falta algo.
-- **Contactos y calendarios** (CardDAV y CalDAV), si tu servidor los ofrece: se copian y se restauran sin duplicar ni enviar invitaciones.
+- **Contactos y calendarios** (CardDAV y CalDAV), si tu servidor los ofrece: se copian y se recuperan sin duplicar ni enviar invitaciones.
 - **Liberar espacio**: borra del servidor lo antiguo, solo después de comprobar que está en la copia.
 - **Limpieza automática** (desactivada de fábrica): deja en el servidor solo los últimos 6 meses, 1 año o 2 años tras cada copia programada correcta.
-- **Varias cuentas a la vez**: se añaden desde una lista, se copian todas y se restauran en bloque, también en un hosting nuevo.
-- **Historial** de cada buzón: qué carpetas están copiadas y qué se ha restaurado o borrado.
+- **Varias cuentas a la vez**: se añaden desde una lista, se copian todas y se recuperan en bloque, también en un hosting nuevo.
+- **Historial** de cada buzón: qué carpetas están copiadas y qué se ha recuperado o borrado.
 - **Secciones y etiquetas** para ordenar muchos buzones, con informe en PDF.
-- **Segunda copia** en disco USB o NAS, ensayo de recuperación y avisos de cambios raros.
+- **Segunda copia** en disco USB o NAS, revisión de la copia y avisos de cambios raros.
 - **Archivo** de buzones de personas que se van, **cambio de hosting** paso a paso y lista de adjuntos grandes.
 - **Icono junto al reloj**, horario y límite de velocidad.
 - **Espacio**: cuánto ocupan las copias en cada disco, mover o borrar una copia y aviso de tamaño. Ninguna copia se borra sola.
@@ -53,7 +54,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 
 - **No se copian** filtros, reglas, firmas ni respuestas automáticas.
 - Contactos, calendarios, liberar espacio y portable son nuevos: probados con servidores simulados.
-- Cualquier correo IMAP. Probada sobre todo con servidores simulados: antes de confiar en ella, haz una restauración de prueba con un buzón tuyo.
+- Cualquier correo IMAP. Probada sobre todo con servidores simulados: antes de confiar en ella, haz una recuperación de prueba con un buzón tuyo.
 - Gmail: necesita una «contraseña de aplicación».
 - Microsoft (Outlook, Hotmail, Microsoft 365): todavía no.
 - Requisitos: Windows 10 u 11 con WebView2.
@@ -75,7 +76,7 @@ python -m venv .venv
 ```
 
 ```powershell
-.venv\Scripts\python -m pip install pywebview==6.2.1 pyinstaller==6.22.3
+.venv\Scripts\python -m pip install pywebview==6.2.1 pyinstaller==6.22.3 libpff-python==20261030
 ```
 
 ```powershell
@@ -88,4 +89,4 @@ python -m venv .venv
 
 `construir.py` deja el instalador en `dist\entrega\` y necesita NSIS 3 descomprimido en `herramientas\nsis\`. La versión está en `registro.py`.
 
-Licencia: [MIT](LICENSE).
+Licencia: [MIT](LICENSE). La lectura de PST usa libpff (LGPL): ver [licencias/TERCEROS.txt](licencias/TERCEROS.txt).

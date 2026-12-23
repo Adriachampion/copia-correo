@@ -1,0 +1,8 @@
+Software de terceros incluido en Thebits Mail Backup
+
+libpff-python 20261030 (lectura de archivos PST y OST de Outlook)
+Autor: Joachim Metz. Licencia: GNU LGPL 3.0 o posterior (COPYING y COPYING.LESSER).
+Código fuente de esta versión: https://pypi.org/project/libpff-python/20261030/
+Proyecto: https://github.com/libyal/libpff
+Se usa sin modificar, como módulo aparte (pypff*.pyd) que se puede sustituir por otra
+versión compilada por ti.

@@ -25,8 +25,8 @@ Instalar
 
 Probar
 - Añade un buzón, pulsa «Crear copia» y espera a que ponga «comprobada».
-- Prueba «Comprobar copia» y «Buscar correos».
-- Para probar «Restaurar», usa solo un correo de pruebas.
+- Prueba «Revisar toda la copia» y «Ver correos».
+- Para probar «Recuperar», usa solo un correo de pruebas.
 - Gmail necesita una «contraseña de aplicación». Microsoft (Outlook, Hotmail,
   Microsoft 365) todavía no funciona.
 
@@ -101,7 +101,8 @@ if __name__ == "__main__":
                     "--windowed", "--noupx", "--exclude-module", "tkinter", "--exclude-module", "setuptools",
                     "--name", "CopiaCorreo", "--icon", str(AQUI / "build" / "icono.ico"),
                     "--version-file", str(AQUI / "build" / "version.txt"),
-                    "--add-data", f"{AQUI / 'ui'};ui", "--specpath", str(AQUI / "build"),
+                    "--add-data", f"{AQUI / 'ui'};ui",
+                    "--add-data", f"{AQUI / 'licencias'};licencias", "--specpath", str(AQUI / "build"),
                     str(AQUI / "app.py")], cwd=AQUI, check=True)
     entrega.mkdir()
     setup = entrega / f"CopiaCorreo-Setup-{VERSION}.exe"

@@ -61,9 +61,21 @@ async function nuevaSeccion(ids) {
   else { await reordena(nombres, enOrden(datos.buzones)); await buzones(true); }
 }
 
-async function opcionesSeccion(nombre) {
-  const que = await pedirTexto(`Sección «${nombre}»`, 'Seguir', {opciones: [['subir', 'Subirla'], ['bajar', 'Bajarla'], ['nombre', 'Cambiarle el nombre'], ['quitar', 'Quitar la sección (los buzones se quedan)']]});
-  if (!que) return;
+function menuSeccion(nombre, boton) {
+  const r = boton.getBoundingClientRect();
+  menu(r.right - 220, r.bottom + 4, [
+    ['Copiar la sección', async () => {
+      const x = await api.copiar_todos(activos().filter(b => b.seccion === nombre).map(b => b.id).concat('-'));
+      if (x.error) error($('fallo'), x.error); else trabajo();
+    }],
+    ['Informe PDF', () => informe(nombre)], null,
+    ['Subir', () => opcionesSeccion(nombre, 'subir')], ['Bajar', () => opcionesSeccion(nombre, 'bajar')],
+    ['Cambiar el nombre…', () => opcionesSeccion(nombre, 'nombre')],
+    ['Quitar la sección', () => opcionesSeccion(nombre, 'quitar')],
+  ]);
+}
+
+async function opcionesSeccion(nombre, que) {
   let nombres = secciones();
   const i = nombres.indexOf(nombre), lista = enOrden(datos.buzones);
   if (que === 'subir' && i > 0) [nombres[i - 1], nombres[i]] = [nombres[i], nombres[i - 1]];
@@ -224,7 +236,7 @@ async function migracion() {
     () => `<p>Cuenta los correos en <b>${esc(m.servidor)}</b> y los compara con la última copia.</p>
       ${resultadoComparar ? `<table class="tabla"><tbody><tr><th>Buzón</th><td>Copia</td><td>Nuevo</td></tr>${resultadoComparar.map(x => `<tr><th scope="row">${esc(x.correo)}${x.problema ? `<small class="rojo">${esc(x.problema)}</small>` : x.nuevo < x.copia ? `<small class="rojo">Faltan ${miles(x.copia - x.nuevo)}</small>` : '<small>Completo</small>'}</th><td>${miles(x.copia)}</td><td>${miles(x.nuevo)}</td></tr>`).join('')}</tbody></table>` : ''}
       ${claves()}<button class="btn naranja ancho" id="comparar">Comparar</button><button class="btn claro ancho" data-va="4">Seguir</button>`,
-    () => `<p><b>Cambia ahora el DNS (registro MX) en tu proveedor de dominio.</b></p>
+    () => `<p><b>Cambia ahora el DNS (registro MX) en tu proveedor de dominio.</b></p><p>Si no sabes hacerlo, pídeselo a quien lleva tu web o a tu proveedor.</p>
       <ol><li>Espera unas horas a que se extienda.</li><li>Configura el correo de cada persona con el servidor nuevo.</li><li>Vuelve aquí y recoge lo que entrara en el antiguo mientras tanto.</li></ol>
       <button class="btn naranja ancho" data-va="1">Recoger lo último (copiar y subir otra vez)</button><button class="btn claro ancho" data-va="5">Ya no llega nada al antiguo</button>`,
     () => `<p>Los buzones pasan a copiarse desde <b>${esc(m.servidor)}</b>. Las copias se quedan donde están.</p>
@@ -303,12 +315,12 @@ function organizar(b) {
 function seguridad(b) {
   const e = b.ensayo, c = b.copia2 || {}, segunda_ = preferencias.segunda;
   return `<div class="caja"><h2>Seguridad de la copia</h2>
-    <p class="${e && e.fallos ? 'estado mal' : 'quieta'}" id="ensayo" role="status">${e ? `Ensayo del ${dia_(e.fecha)}: ${plural(e.revisados, 'correo abierto', 'correos abiertos')}, ${e.fallos ? plural(e.fallos, 'dañado', 'dañados') : 'todos bien'}.` : 'Ningún ensayo de recuperación todavía.'}</p>
-    <button type="button" class="btn claro mini" id="ensayar">Hacer un ensayo</button>
+    <p class="${e && e.fallos ? 'estado mal' : 'quieta'}" id="ensayo" role="status">${e ? `Revisión rápida del ${dia_(e.fecha)}: ${plural(e.revisados, 'correo abierto', 'correos abiertos')}, ${e.fallos ? plural(e.fallos, 'dañado', 'dañados') : 'todos bien'}.` : 'Todavía sin revisar.'}</p>
+    <div class="acciones"><button type="button" class="btn claro mini" id="ensayar">Revisión rápida (25 correos)</button>${b.ultima ? `<button type="button" class="btn claro mini" data-accion="comprobar" data-id="${b.id}">Revisar toda la copia</button>` : ''}</div>
     <p class="${c.error ? 'estado mal' : 'quieta'}">${!segunda_ ? 'Recomendado: una segunda copia en un disco USB o NAS.' : c.error ? `Segunda copia: ${esc(c.error)}` : c.fecha ? `Segunda copia al día: ${esc(fecha(c.fecha))}.` : 'La segunda copia se hará con la próxima copia.'}</p>
     ${segunda_ ? '' : '<button type="button" class="btn claro mini" data-accion="segunda">Elegir dónde</button>'}
-    <label class="campo">Lo que se borra del servidor<select id="conservar">${CONSERVAR.map(([v, n]) => `<option value="${v}" ${(b.conservar || 0) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-    <p class="quieta">Cuánto se guarda en este ordenador un correo que ya no está en el buzón. Nada se borra solo: lo que vence se señala aquí y lo quitas tú. Lo que liberes con el programa no vence nunca.</p>
+    <label class="campo">Correos que ya no están en tu buzón<select id="conservar">${CONSERVAR.map(([v, n]) => `<option value="${v}" ${(b.conservar || 0) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <p class="quieta">Cuánto tiempo los guarda tu copia. Nada se borra solo: te avisamos aquí y decides tú. Lo que liberes con el programa no vence nunca.</p>
     ${b.conservar && b.por_vencer ? `<p class="estado mal">${plural(b.por_vencer.correos, 'correo ha pasado', 'correos han pasado')} del plazo (${pesa(b.por_vencer.bytes)}).</p><button type="button" class="btn claro mini" id="vencidos">Borrar de la copia</button>` : ''}</div>`;
 }
 

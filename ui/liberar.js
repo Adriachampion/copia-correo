@@ -238,10 +238,10 @@ function resultadoLiberar(t) {
     ${r.dudosos ? `<p class="nota">${plural(r.dudosos, 'correo se ha quedado', 'correos se han quedado')} en el servidor por prudencia: no cuadraba con la copia.</p>` : ''}
     ${problemas.length ? `<div class="tarjeta">${lista(problemas.map(esc))}</div>` : ''}
     <div class="fila centro"><button class="btn" data-accion="inicio">Hecho</button>
-      ${revisar ? `<button class="btn claro" id="devolver-ya">Restaurarlos</button>` : ''}</div>
+      ${revisar ? `<button class="btn claro" id="devolver-ya">Recuperarlos</button>` : ''}</div>
     <p class="error" hidden id="fallo" role="alert"></p>`);
   if (revisar) $('devolver-ya').onclick = async () => {
-    if (!await preguntar('¿Los restauramos?', 'Vuelven a su carpeta en el servidor y ocupan otra vez el mismo espacio.', 'Restaurar')) return;
+    if (!await preguntar('¿Los recuperamos?', 'Vuelven a su carpeta en el servidor y ocupan otra vez el mismo espacio.', 'Recuperar')) return;
     intento = {devolver: t.id};
     const res = await api.devolver(t.id);
     if (res.error) return error($('fallo'), res.error);

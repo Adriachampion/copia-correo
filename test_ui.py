@@ -134,6 +134,7 @@ def escenas(falsa, mira, haz):
     r["26"] = mira("q('.pendiente').textContent")
     haz("q('.pendiente [data-ficha]').click()")
     r["26b"] = mira("[visible(q('#nueva')), todos('#arregla button').map(b=>b.textContent)]")
+    haz("q('[data-pestana=mas]').click()")
     r["30"] = mira("(()=>{const v=q('[data-accion=buzones]').getBoundingClientRect(), x=q('#quitar')"
                    ".getBoundingClientRect(); return [Math.abs(x.top-v.top), q('#quitar').className]})()")
     inicio(buzones=[buzon("interrumpida", tiene_clave=False)])
