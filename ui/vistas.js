@@ -126,7 +126,7 @@ function etiquetas(b) {
   const p = problema(b), e = (clase, texto, ayuda) => `<span class="etiqueta ${clase}"${ayuda ? ` data-tip="${esc(ayuda)}" tabindex="0"` : ''}>${esc(texto)}</span>`;
   const repetida = datos.buzones.filter(x => x.correo === b.correo).length > 1;
   return `<div class="etiquetas">${p ? e('mal', p.corto, detalle(b, p)) : ''}${b.archivado ? e('', 'Archivado') : ''}${(b.etiquetas || []).map(chip).join('')}${e('', b.proveedor || b.servidor, b.servidor)}
-    ${lleno(b) > 75 ? e('aviso-e', `Lleno ${lleno(b)}%`) : ''}${repetida ? e('aviso-e', 'En 2 servidores') : ''}${b.repetir === 'no' && !b.archivado ? e('aviso-e', 'No se repite') : ''}</div>`;
+    ${lleno(b) > 75 ? e('aviso-e', `Lleno ${lleno(b)}%`) : ''}${repetida ? e('aviso-e', 'En 2 servidores') : ''}${b.repetir === 'no' && !b.archivado && !preferencias.ocultos.includes(b.id + ':repite') ? e('aviso-e', 'No se repite') : ''}</div>`;
 }
 
 const barra = p => p == null ? '<span></span>' : `<div class="espacio ${p > 75 ? 'lleno' : ''}" data-tip="Buzón ${p}% lleno"><i style="width:${Math.min(100, p)}%"></i></div>`;
@@ -506,7 +506,7 @@ async function ficha(id, aviso, quieto) {
     ${b.alerta ? `<div class="banda"><b>${esc(b.alerta.texto)}</b><button type="button" class="btn naranja mini" id="visto">Entendido</button></div>` : ''}
     ${b.archivado ? `<div class="banda"><b>Archivado el ${dia_(b.archivado)}. ${b.conservar_hasta ? 'Conservar hasta el ' + dia_(b.conservar_hasta) + '.' : 'Sin fecha de borrado.'}</b><button type="button" class="btn claro mini" id="reactivar">Volver a activar</button></div>` : ''}
     ${clave ? `<form class="caja" id="arregla" novalidate><p class="estado mal">${PROBLEMA_CLAVE}</p><label class="campo">Contraseña nueva<input type="password" id="nueva" autocomplete="off"></label><p class="error" id="f-arregla" role="alert" hidden></p><button class="btn naranja ancho">Probar y guardar</button></form>` : ''}
-    ${b.repetir === 'no' && !b.copiando && !b.archivado ? `<div class="banda"><b>No se repite sola</b><button type="button" class="btn naranja mini" data-repite="${id}">Repetir cada semana</button></div>` : ''}
+    ${b.repetir === 'no' && !b.copiando && !b.archivado && !preferencias.ocultos.includes(id + ':repite') ? `<div class="banda"><b>No se repite sola</b><div class="fila"><button type="button" class="btn naranja mini" data-repite="${id}">Repetir cada semana</button><button type="button" class="quita" data-oculta="${id}:repite" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button></div></div>` : ''}
     <div class="caja principal">
         ${(clave || b.alerta) && !b.copiando ? '' : `<p class="estado ${p ? 'mal' : ''}">${esc(b.copiando ? 'Se está copiando ahora…' : p ? p.que : `✓ Copiado ${fecha(b.ultima_correcta).toLowerCase()} · ${plural((b.guardados || 0) + (b.liberados || 0), 'correo', 'correos')}`)}</p>`}
         ${b.falta ? nada('Conecta el disco donde la guardaste y vuelve a probar.') : ''}
@@ -863,7 +863,7 @@ document.addEventListener('click', async e => {
   else if (b.dataset.ficha) ficha(b.dataset.ficha);
   else if (b.dataset.oculta) {
     await guardaPreferencias({ocultos: [...preferencias.ocultos, b.dataset.oculta]});
-    inicio(true);
+    if (vuelta.vista === 'ficha') ficha(vuelta.id, '', true); else inicio(true);
   } else if (b.dataset.repite) {
     b.disabled = true;
     const x = datos.buzones.find(y => y.id === b.dataset.repite), r = await repetirSemana(x);
