@@ -38,6 +38,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 - **Segunda copia** en disco USB o NAS, ensayo de recuperación y avisos de cambios raros.
 - **Archivo** de buzones de personas que se van, **cambio de hosting** paso a paso y lista de adjuntos grandes.
 - **Icono junto al reloj**, horario y límite de velocidad.
+- **Espacio**: cuánto ocupan las copias en cada disco, mover o borrar una copia y aviso de tamaño. Ninguna copia se borra sola.
 
 ## Tu correo y tus contraseñas
 

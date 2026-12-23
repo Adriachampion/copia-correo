@@ -156,7 +156,7 @@ function portada() {
 /* ---- Inicio ---- */
 function pendientes() {
   const fila = (b, que, boton, attr, mal, ayuda, clave) => `<div class="pendiente ${mal ? 'mal' : ''}">
-    <button type="button" class="quien-es" data-ficha="${b.id}"${ayuda ? ` data-tip="${esc(ayuda)}"` : ''}><b>${esc(b.correo)}</b><small>${esc(que)}</small></button>
+    <button type="button" class="quien-es" data-ficha="${b.id}"${ayuda ? ` data-tip="${esc(ayuda)}"` : ''}><b>${esc(b.nombre || b.correo)}</b><small>${esc(que)}</small></button>
     <div class="fila"><button class="btn ${mal ? 'naranja' : 'claro'} mini" ${attr}>${boton}</button>${clave ? `<button type="button" class="quita" data-oculta="${clave}" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button>` : ''}</div></div>`;
   const filas = [], oculto = new Set(preferencias.ocultos);
   for (const b of activos()) {
@@ -169,6 +169,8 @@ function pendientes() {
         filas.push(fila(b, 'Ha cumplido su plazo: ya puedes borrar el archivo', 'Verlo', `data-ficha="${b.id}"`, false, '', b.id + ':plazo'));
       continue;
     }
+    if (b.conservar && b.por_vencer && !oculto.has(b.id + ':vencidos'))
+      filas.push(fila(b, `${plural(b.por_vencer.correos, 'correo ha pasado', 'correos han pasado')} del plazo: decide si los borras`, 'Verlo', `data-ficha="${b.id}"`, false, '', b.id + ':vencidos'));
     const c = b.copia2 || {};
     if (preferencias.segunda && !oculto.has(b.id + ':segunda') && (c.error || c.fecha && Date.now() - new Date(c.fecha) > 14 * 864e5))
       filas.push(fila(b, c.error || 'La segunda copia lleva semanas sin actualizarse', 'Actualizar', 'data-accion="segunda-ahora"', false, '', b.id + ':segunda'));
@@ -178,6 +180,9 @@ function pendientes() {
   if (!preferencias.segunda && !oculto.has('segunda') && activos().some(b => b.ultima_correcta))
     filas.push(`<div class="pendiente"><div><b>Recomendado: una segunda copia</b><small class="quieta">En un disco USB o NAS, por si falla este ordenador.</small></div>
       <div class="fila"><button class="btn claro mini" data-accion="segunda">Elegir</button><button type="button" class="quita" data-oculta="segunda" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button></div></div>`);
+  const ocupado = datos.buzones.reduce((s, b) => s + (b.bytes || 0), 0);
+  if (preferencias.aviso_gb && ocupado > preferencias.aviso_gb * 1e9)
+    filas.unshift(`<div class="pendiente mal"><div><b>Las copias ocupan ${pesa(ocupado)}</b><small>Tu aviso está en ${preferencias.aviso_gb} GB. Nada se borra solo.</small></div></div>`);
   const mal = datos.buzones.filter(problema).length;
   return (filas.slice(0, 8).join('') || nada('Nada pendiente.'))
     + (filas.length > 8 ? `<div class="otras"><button type="button" class="enlace" data-accion="buzones" ${mal > 8 ? 'data-filtro="mal"' : ''}>Y ${filas.length - 8} más</button></div>` : '');
@@ -256,7 +261,7 @@ async function buzones(quieto, filtro) {
     <p class="error" id="fallo" role="alert" hidden></p>`, quieto);
   const dibuja = () => {
     const t = lista_.texto.toLowerCase(), filtrando = t || lista_.filtro || lista_.etiqueta;
-    const vale = b => `${b.correo} ${(b.etiquetas || []).join(' ')} ${b.seccion || ''} ${b.proveedor || ''}`.toLowerCase().includes(t)
+    const vale = b => `${b.correo} ${b.nombre || ''} ${(b.etiquetas || []).join(' ')} ${b.seccion || ''} ${b.proveedor || ''}`.toLowerCase().includes(t)
       && (!lista_.etiqueta || (b.etiquetas || []).includes(lista_.etiqueta))
       && (lista_.filtro === 'mal' ? problema(b) : lista_.filtro === 'lleno' ? lleno(b) > 75 : true);
     const ver = enOrden(activos().filter(vale));
@@ -265,7 +270,7 @@ async function buzones(quieto, filtro) {
       const p = problema(b);
       return `<li class="buzon ${p ? 'mal' : ''}" data-ficha="${b.id}" ${b.archivado ? '' : 'draggable="true"'}>
         <input type="checkbox" data-marca="${b.id}" aria-label="Marcar ${esc(b.correo)}" ${lista_.marcados.has(b.id) ? 'checked' : ''}>
-        <div><button type="button" class="cuenta" data-ficha="${b.id}">${esc(b.correo)}</button>${etiquetas(b)}
+        <div><button type="button" class="cuenta" data-ficha="${b.id}">${esc(b.correo)}</button>${b.nombre ? `<small class="alias">${esc(b.nombre)}</small>` : ''}${etiquetas(b)}
         <small class="estado">${esc(b.copiando ? 'Se está copiando ahora…' : p ? p.que : `${b.archivado ? 'Archivado el ' + dia_(b.archivado) : 'Copiado ' + fecha(b.ultima_correcta).toLowerCase()} · ${plural((b.guardados || 0) + (b.liberados || 0), 'correo', 'correos')}`)}</small></div>
         ${barra(b.archivado ? null : lleno(b))}
         ${b.copiando || b.archivado ? '<span></span>' : p && !p.copia ? `<button type="button" class="btn naranja mini" data-ficha="${b.id}">Arreglar</button>` : `<button type="button" class="btn ${p ? 'naranja' : 'claro'} mini" data-accion="copiar" data-id="${b.id}">Copiar ahora</button>`}</li>`;
@@ -385,8 +390,8 @@ async function ficha(id, aviso, quieto) {
   const p = problema(b), u = b.ultima, bien = estaBien(b), clave = !!(u && u.clave_mal);
   const carpetas = h.carpetas || [], faltan = carpetas.filter(c => !c.bien);
   const tecnicos = [['Servidor', b.servidor], ['Puerto', `${b.puerto || 993} · SSL/TLS`], ['Usuario', b.usuario || b.correo], ['Carpeta', b.carpeta], ['Ocupa', pesa(b.bytes)]];
-  pinta(`<button type="button" class="btn claro mini" data-accion="buzones">← Buzones</button>
-    <div class="cabeza">${quien(b.correo)}${etiquetas(b)}</div>
+  pinta(`${VOLVER.replace('data-accion="volver"', 'data-accion="buzones"').replace(/Volver/g, 'Buzones')}
+    <div class="cabeza">${quien(b.correo)}${b.nombre ? `<p class="quieta">${esc(b.nombre)}</p>` : ''}${etiquetas(b)}</div>
     ${b.alerta ? `<div class="banda"><b>${esc(b.alerta.texto)}</b><button type="button" class="btn naranja mini" id="visto">Entendido</button></div>` : ''}
     ${b.archivado ? `<div class="banda"><b>Archivado el ${dia_(b.archivado)}. ${b.conservar_hasta ? 'Conservar hasta el ' + dia_(b.conservar_hasta) + '.' : 'Sin fecha de borrado.'}</b><button type="button" class="btn claro mini" id="reactivar">Volver a activar</button></div>` : ''}
     ${clave ? `<form class="caja" id="arregla" novalidate><p class="estado mal">${PROBLEMA_CLAVE}</p><label class="campo">Contraseña nueva<input type="password" id="nueva" autocomplete="off"></label><p class="error" id="f-arregla" role="alert" hidden></p><button class="btn naranja ancho">Probar y guardar</button></form>` : ''}
@@ -433,7 +438,7 @@ async function ficha(id, aviso, quieto) {
       <div class="caja"><h2>Más</h2><div class="acciones">${b.guardados != null || b.ultima ? '<button type="button" class="btn claro" id="grandes">Adjuntos grandes</button>' : ''}
         ${b.archivado || b.tipo === 'google' ? '' : '<button type="button" class="btn claro" id="servidor-nuevo">Cambiar de servidor</button>'}
         ${b.archivado ? '' : '<button type="button" class="btn claro" id="archivar">El buzón se va</button>'}</div></div>
-      <div class="aparte"><button type="button" class="btn peligro" id="quitar">Quitar del programa</button></div>
+      <div class="aparte"><button type="button" class="btn claro" id="renombrar">Poner nombre</button>${u && !b.falta && !b.copiando ? '<button type="button" class="btn claro" id="mover">Mover la copia</button>' : ''}${u && !b.falta && !b.copiando ? '<button type="button" class="btn peligro" id="borrar-copia">Borrar la copia</button>' : ''}<button type="button" class="btn peligro" id="quitar">Quitar del programa</button></div>
     </div></div>`, quieto, true);
   if (bien && b.tipo === 'google') $('c-limpieza').hidden = true;
   if (b.archivado) {
@@ -559,12 +564,16 @@ async function ajustesPrograma(aviso) {
   await carga();
   seccion('ajustes');
   vuelta = {vista: 'ajustes'};
-  pinta(`${titulo('Ajustes')}<div class="caja"><ul class="filas-a">
+  pinta(`${titulo('Ajustes')}<div class="maestro"><div class="caja entera"><ul class="filas-a">
     <li class="ancha"><b>Apariencia</b><div class="elige" role="group" aria-label="Apariencia">${[['sistema', 'Como Windows'], ['claro', 'Clara'], ['oscuro', 'Oscura'], ['azul', 'Azul']].map(([v, n]) => `<button type="button" data-tema="${v}" aria-pressed="${preferencias.tema === v}">${n}</button>`).join('')}</div></li>
-    <li><div><b>Carpeta de las copias</b><small>${esc(datos.destino)}</small><small>Para los buzones nuevos. Las copias que ya hay no se mueven.</small></div><button type="button" class="btn claro mini" id="carpeta">Cambiar</button></li></ul></div>
+    <li><div><b>Carpeta de las copias</b><small>${esc(datos.destino)}</small><small>Al cambiarla puedes mover también las copias que ya hay.</small></div><button type="button" class="btn claro mini" id="carpeta">Cambiar</button></li></ul></div>
     <div class="caja"><h2>Automático</h2>${nada('Las copias programadas se hacen aunque el programa esté cerrado, con la sesión de Windows iniciada.')}
     ${datos.portable ? '' : `<label class="opcion"><span>Abrir al encender el ordenador<small>Se abre minimizado. No hace falta para las copias.</small></span><input type="checkbox" id="arranque" ${preferencias.arranque ? 'checked' : ''}></label>`}
     <label class="opcion"><span>Quedarse junto al reloj<small>Al cerrar la ventana el programa sigue ahí, con el estado y «Copiar todos».</small></span><input type="checkbox" id="bandeja" ${preferencias.bandeja ? 'checked' : ''}></label></div>
+    <div class="caja"><h2>Espacio</h2>
+      <div id="discos" role="status"><p class="quieta">Calculando…</p></div>
+      <label class="campo">Avisar si las copias pasan de<select id="aviso_gb">${[[0, 'No avisar'], [5, '5 GB'], [10, '10 GB'], [25, '25 GB'], [50, '50 GB'], [100, '100 GB'], [500, '500 GB']].map(([n, t]) => `<option value="${n}" ${preferencias.aviso_gb === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <p class="quieta">Solo avisa: para hacer sitio, mueve o borra copias.</p></div>
     <div class="caja"><h2>Segunda copia <small class="quieta">recomendada</small></h2>
       <p class="quieta">${preferencias.segunda ? esc(preferencias.segunda) : 'Otra carpeta, mejor en un disco USB o NAS. Se actualiza tras cada copia y nunca borra nada.'}</p>
       <div class="fila"><button type="button" class="btn ${preferencias.segunda ? 'claro' : 'naranja'} mini" data-accion="segunda">${preferencias.segunda ? 'Cambiar' : 'Elegir carpeta'}</button>
@@ -573,8 +582,10 @@ async function ajustesPrograma(aviso) {
       <label class="campo">No pasar de<select id="limite">${[[0, 'Sin límite'], [250, '250 KB/s'], [500, '500 KB/s'], [1000, '1 MB/s'], [2000, '2 MB/s'], [5000, '5 MB/s']].map(([v, n]) => `<option value="${v}" ${preferencias.limite === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <div class="par" id="franja" ${preferencias.limite ? '' : 'hidden'}><label class="campo">Solo desde<input type="time" id="franja_desde" value="${esc(preferencias.franja_desde || '')}"></label><label class="campo">hasta<input type="time" id="franja_hasta" value="${esc(preferencias.franja_hasta || '')}"></label></div>
       <p class="quieta">Para no saturar la línea de la oficina. Sin horas, el límite vale siempre.</p></div>
-    <p class="error" id="fallo" role="alert" hidden></p>`);
+    </div><p class="error" id="fallo" role="alert" hidden></p>`);
   if (aviso) error($('fallo'), aviso);
+  pintaEspacio();
+  $('aviso_gb').onchange = () => guardaPreferencias({aviso_gb: Number($('aviso_gb').value)});
   $('limite').onchange = async () => { await guardaPreferencias({limite: Number($('limite').value)}); $('franja').hidden = !preferencias.limite; };
   for (const k of ['franja_desde', 'franja_hasta']) $(k).onchange = () => guardaPreferencias({[k]: $(k).value});
   if ($('sin-segunda')) $('sin-segunda').onclick = async () => { await api.quitar_segunda(); ajustesPrograma(); };
@@ -583,6 +594,18 @@ async function ajustesPrograma(aviso) {
   $('carpeta').onclick = async () => {
     const c = await api.elegir_carpeta(datos.destino);
     if (!c) return;
+    const m = await api.que_mover(c);
+    if (m.buzones) {
+      const que = await pedirTexto(`¿Qué hacemos con las copias que ya hay?`, 'Seguir', {opciones: [
+        ['nuevas', 'Dejarlas donde están y usar la carpeta solo para las nuevas'],
+        ['todas', `Moverlas también (${plural(m.buzones, 'buzón', 'buzones')}, ${pesa(m.bytes)})`]]});
+      if (!que) return;
+      if (que === 'todas') {
+        delete borrador.destino;
+        const r = await api.mover_copias(c);
+        return r.error ? ajustesPrograma(r.error) : trabajo();
+      }
+    }
     delete borrador.destino;
     await guardaPreferencias({destino: c});
     ajustesPrograma();
@@ -592,6 +615,21 @@ async function ajustesPrograma(aviso) {
     if (r.error) return ajustesPrograma(r.error);
     preferencias.arranque = si;
   };
+}
+
+// una barra por disco: lo que ocupan las copias, el resto y lo libre
+async function pintaEspacio() {
+  const {discos} = await api.espacio();
+  if (!$('discos')) return;
+  $('discos').innerHTML = discos.map(d => {
+    const resto = d.total == null ? 0 : Math.max(0, d.total - d.libre - d.copias - d.segunda);
+    const partes = [['copias', 'Copias', d.copias], ['dos', 'Segunda copia', d.segunda], ['resto', 'Otras cosas', resto], ['libre', 'Libre', d.libre || 0]].filter(p => p[2] > 0);
+    const tope = Math.max(1, ...d.buzones.map(b => b.bytes));
+    return `<h3>Disco ${esc(d.nombre)}${d.total == null ? '' : ` <small class="quieta">${pesa(d.total)}</small>`}</h3>
+      <div class="disco" role="img" aria-label="${esc(partes.map(p => `${p[1]}: ${pesa(p[2])}`).join(', '))}">${partes.map(p => `<i class="${p[0]}" style="flex-grow:${p[2]}"></i>`).join('')}</div>
+      <ul class="clave">${partes.map(p => `<li><i class="${p[0]}" aria-hidden="true"></i>${p[1]} <b>${pesa(p[2])}</b></li>`).join('')}</ul>
+      ${d.buzones.length ? `<ul class="barras">${d.buzones.slice(0, 8).map(b => `<li><button type="button" data-ficha="${b.id}"><span>${esc(b.correo)}</span><span><i style="width:${b.bytes / tope * 100}%"></i></span><span>${pesa(b.bytes)}</span></button></li>`).join('')}</ul>` : ''}`;
+  }).join('') || '<p class="quieta">Todavía no hay copias.</p>';
 }
 
 const PREGUNTAS = [

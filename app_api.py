@@ -413,7 +413,8 @@ class Api(extras_api.Extras):
         for b in bz.cargar():
             if b.get("repetir") in bz.PERIODOS:
                 try:
-                    if not self._existe(b["id"]):
+                    # la portable puede haber cambiado de letra: la tarea apuntaría al sitio viejo
+                    if bz.portable() or not self._existe(b["id"]):
                         self._programar(b["id"], b["repetir"], b["hora"])
                 except (OSError, RuntimeError):
                     log.warning("no se ha podido volver a programar", exc_info=True)
@@ -465,6 +466,8 @@ class Api(extras_api.Extras):
             validos["ocultos"] = [str(x) for x in cambios["ocultos"]][-500:]
         if type(cambios.get("limite")) is int and 0 <= cambios["limite"] <= 1_000_000:
             validos["limite"] = cambios["limite"]
+        if type(cambios.get("aviso_gb")) is int and 0 <= cambios["aviso_gb"] <= 100_000:
+            validos["aviso_gb"] = cambios["aviso_gb"]
         for k in ("franja_desde", "franja_hasta"):
             if k in cambios and (cambios[k] == "" or HORA.match(str(cambios[k]))):
                 validos[k] = str(cambios[k])

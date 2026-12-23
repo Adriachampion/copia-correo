@@ -25,6 +25,13 @@ function pinta(html, quieto, ancha) {
   const arriba = quieto ? app.scrollTop : 0;
   app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}">${html}</div>`;
   app.scrollTop = arriba;
+  // «Volver» va en la cabecera, a la altura del logo
+  const atras = app.querySelector('.pantalla > [data-accion=buzones]:first-child, .pantalla > p:first-child > .volver');
+  const sobra = atras && atras.parentElement.matches('p') ? atras.parentElement : null;
+  $('atras').replaceChildren(...atras ? [atras] : []);
+  if (sobra) sobra.remove();
+  // con «Volver» es un paso de una sección: el título, donde en las secciones
+  app.firstElementChild.classList.toggle('flujo', !!atras);
   ojos(app);
   const h = app.querySelector('h1');
   const antes = mismo && foco && app.querySelector(foco);
@@ -127,15 +134,15 @@ const DEL_BORRADOR = ['correo', 'destino', 'repetir', 'hora', 'servidor', 'puert
 function nuevo() {
   seccion('nuevo');
   vuelta = {vista: 'nuevo'};
-  pinta(`<h1>¿Qué buzón <em>copiamos</em>?</h1>
+  pinta(`${titulo('¿Qué buzón <em>copiamos</em>?')}
     <div class="fila centro pastillas"><button class="btn claro" data-accion="varias">Varias cuentas a la vez</button></div>
     <form class="tarjeta" id="alta" novalidate>
       <label class="campo">Correo<input type="email" id="correo" placeholder="nombre@tuempresa.com" autocomplete="off" spellcheck="false"></label>
+      <label class="campo">Contraseña<input type="password" id="clave" autocomplete="off"></label>
       <div class="nota" id="google" hidden><b>Es una cuenta de Google.</b> No uses tu contraseña de siempre:
         <ol><li>Activa la verificación en dos pasos.</li><li>Crea una «contraseña de aplicación».</li><li>Pégala aquí debajo.</li></ol>
         <button type="button" class="enlace" data-enlace="https://support.google.com/accounts/answer/185833?hl=es">Ver cómo se hace</button></div>
       <p class="nota" id="microsoft" hidden><b>Es una cuenta de Microsoft</b> (Outlook, Hotmail, Microsoft 365). Todavía no podemos copiarla. Escríbenos a hola@thebits.net y te ayudamos.</p>
-      <label class="campo">Contraseña<input type="password" id="clave" autocomplete="off"></label>
       <label class="campo">Guardar la copia en<span class="pegado"><input type="text" id="destino" value="${esc(datos.destino)}" readonly><button type="button" class="btn claro" id="cambiar">Cambiar</button></span></label>
       <p class="nota" id="nube" hidden><b>Esa carpeta se sube a OneDrive.</b> Tu correo, sin cifrar, acabaría en la nube. Elige otra si no es lo que quieres.</p>
       <label class="check"><input type="checkbox" id="recordar" checked> Recordar la contraseña en este ordenador</label>
@@ -263,17 +270,17 @@ async function trabajo() {
   const t0 = await api.estado_trabajo();
   if (t0.tipo === 'liberar') return trabajoLiberar(t0);
   const varias = t0.tipo === 'restaurar_varias', todos = t0.tipo === 'todos', copia = todos || t0.tipo === 'copia' || t0.tipo === 'archivo', repaso = t0.tipo === 'comprobacion';
-  const otro = {segunda: 'Haciendo la <em>segunda copia</em>', comparar: '<em>Comparando</em> los dos servidores', archivo: 'La copia <em>final</em>'}[t0.tipo];
+  const otro = {segunda: 'Haciendo la <em>segunda copia</em>', comparar: '<em>Comparando</em> los dos servidores', archivo: 'La copia <em>final</em>', mover: '<em>Moviendo</em> la copia'}[t0.tipo];
   pinta(`<h1>${otro || (repaso ? 'Comprobando tu <em>copia</em>' : copia ? 'Copiando tu <em>correo</em>' : 'Restaurando tu <em>correo</em>')}</h1>
     ${quien(t0.correo, 'quien')}
     <div class="firma" aria-hidden="true"><div class="relleno" id="relleno"></div></div>
     <p class="cifra"><span id="hechos">0</span> <small id="total"></small></p>
     <p class="haciendo" id="haciendo" aria-live="polite">Preparando…</p>
     <div class="fila centro"><button class="btn claro" id="parar">${repaso ? 'Parar' : 'Cancelar'}</button></div>
-    <p class="quieta">${t0.tipo === 'segunda' || t0.tipo === 'comparar' ? 'Solo se lee: el correo no se toca.' : repaso ? 'Se lee cada archivo guardado. No hace falta internet.' : copia ? 'Si cancelas, la próxima vez sigue donde se quedó.' : 'Si cancelas, lo ya subido se queda y no se repetirá.'}</p>`);
+    <p class="quieta">${t0.tipo === 'mover' ? 'La original no se quita hasta comprobar que la nueva está entera.' : t0.tipo === 'segunda' || t0.tipo === 'comparar' ? 'Solo se lee: el correo no se toca.' : repaso ? 'Se lee cada archivo guardado. No hace falta internet.' : copia ? 'Si cancelas, la próxima vez sigue donde se quedó.' : 'Si cancelas, lo ya subido se queda y no se repetirá.'}</p>`);
   $('lado').inert = true;
   $('parar').onclick = async () => {
-    if (await preguntar('¿Paramos?', repaso ? 'No se sabrá si la copia está bien.' : copia ? 'La copia quedará incompleta.' : 'La restauración quedará a medias.', 'Parar', false, 'Seguir')) {
+    if (await preguntar('¿Paramos?', t0.tipo === 'mover' ? 'La copia que se está moviendo se queda donde estaba.' : repaso ? 'No se sabrá si la copia está bien.' : copia ? 'La copia quedará incompleta.' : 'La restauración quedará a medias.', 'Parar', false, 'Seguir')) {
       await api.cancelar();
       if ($('parar')) { $('parar').disabled = true; $('parar').textContent = 'Parando…'; }
     }
@@ -281,13 +288,13 @@ async function trabajo() {
   const mira = async () => {
     const t = await api.estado_trabajo();
     if (!$('relleno')) return;
-    if (!t.activo) { $('lado').inert = false; if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); return t.tipo === 'segunda' ? resultadoTodos(t) : t.tipo === 'archivo' ? resultadoArchivo(t) : t.tipo === 'comparar' ? (resultadoComparar = t.resultado.comparados || [], migracion()) : todos || varias ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
+    if (!t.activo) { $('lado').inert = false; if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); return t.tipo === 'segunda' || t.tipo === 'mover' ? resultadoTodos(t) : t.tipo === 'archivo' ? resultadoArchivo(t) : t.tipo === 'comparar' ? (resultadoComparar = t.resultado.comparados || [], migracion()) : todos || varias ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
     $('relleno').style.transform = `scaleY(${t.total ? Math.min(1, t.hechos / t.total) : 0})`;
     if (todos || varias || otro) $('quien').textContent = t.correo;
     $('hechos').textContent = miles(t.hechos);
     $('total').textContent = t.total ? 'de ' + miles(t.total) : '';
     const nombre = (t.carpeta || '').replace(/^INBOX$/i, 'Entrada').replace(/^INBOX[./]/i, '');
-    const texto = t.segunda ? 'Actualizando la segunda copia…' : t.tipo === 'comparar' ? 'Contando correos…' : t.comprobando ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Restaurando'} ${nombre}` : 'Preparando…';
+    const texto = t.tipo === 'mover' ? 'Copiando y comparando archivos…' : t.segunda ? 'Actualizando la segunda copia…' : t.tipo === 'comparar' ? 'Contando correos…' : t.comprobando ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Restaurando'} ${nombre}` : 'Preparando…';
     if ($('haciendo').textContent !== texto) $('haciendo').textContent = texto;
     sondeo = setTimeout(mira, 300);
   };
@@ -326,13 +333,13 @@ async function resultadoCopia(t) {
 
 async function resultadoTodos(t) {
   datos = await api.inicio();
-  const r = t.resultado, vuelta = t.tipo === 'restaurar_varias', segunda_ = t.tipo === 'segunda';
+  const r = t.resultado, vuelta = t.tipo === 'restaurar_varias', segunda_ = t.tipo === 'segunda', mover_ = t.tipo === 'mover';
   const arreglar = correo => {
     const b = datos.buzones.find(x => x.correo === correo);
     return b ? `<br><button type="button" class="btn claro mini" data-ficha="${b.id}">Arreglar</button>` : '';
   };
-  pinta(`<h1>${r.estado === 'bien' ? segunda_ ? 'Segunda copia <em>al día</em>' : `Todos <em>${vuelta ? 'restaurados' : 'copiados'}</em>` : r.estado === 'cancelada' ? `${vuelta ? 'Restauración' : 'Copia'} <em>parada</em>` : 'Hay algo que <em>revisar</em>'}</h1>
-    <div class="tarjeta">${(r.buzones || []).map(b => `<p><b>${esc(b.correo)}</b><br>${b.estado === 'bien' ? (segunda_ ? 'Al día.' : vuelta ? plural(b.correos, 'correo restaurado', 'correos restaurados') : plural(b.correos, 'correo comprobado', 'correos comprobados')) : esc(b.problema || 'Se quedó a medias.') + arreglar(b.correo)}</p>`).join('')}
+  pinta(`<h1>${r.estado === 'bien' ? mover_ ? 'Copias <em>movidas</em>' : segunda_ ? 'Segunda copia <em>al día</em>' : `Todos <em>${vuelta ? 'restaurados' : 'copiados'}</em>` : r.estado === 'cancelada' ? `${vuelta ? 'Restauración' : 'Copia'} <em>parada</em>` : 'Hay algo que <em>revisar</em>'}</h1>
+    <div class="tarjeta">${(r.buzones || []).map(b => `<p><b>${esc(b.correo)}</b><br>${b.estado === 'bien' ? (mover_ ? 'Movida.' : segunda_ ? 'Al día.' : vuelta ? plural(b.correos, 'correo restaurado', 'correos restaurados') : plural(b.correos, 'correo comprobado', 'correos comprobados')) : esc(b.problema || 'Se quedó a medias.') + arreglar(b.correo)}</p>`).join('')}
     ${(r.sin_clave || []).map(c => `<p><b>${esc(c)}</b><br>Sin copiar: falta su contraseña.${arreglar(c)}</p>`).join('')}
     ${(r.problemas || []).map(p => `<p>${esc(p)}</p>`).join('')}</div>
     <div class="fila centro">${!segunda_ && preferencias.migracion && preferencias.migracion.paso ? '<button class="btn naranja" data-accion="migracion">Seguir con el cambio</button>' : ''}<button class="btn" data-accion="inicio">Hecho</button></div>`);
@@ -574,6 +581,7 @@ async function abrirCorreo(b, m) {
 /* ---- Historial ---- */
 function textoSuceso(s) {
   const mal = s.estado !== 'bien';
+  if (s.tipo === 'borrado_copia') return s.todo ? 'Copia borrada de este ordenador' : `${plural(s.borrados, 'correo vencido borrado', 'correos vencidos borrados')} de la copia`;
   return s.tipo === 'copia' ? (mal ? (s.estado === 'cancelada' ? 'Copia parada' : 'Copia incompleta') : `Copia correcta · ${plural(s.correos, 'correo', 'correos')}${s.contactos != null || s.citas != null ? ', ' + agendaTexto({contactos: s.contactos, calendarios: s.citas}) : ''}`)
     : s.tipo === 'comprobacion' ? (mal ? 'Comprobación con problemas' : `Copia comprobada · ${plural(s.correos, 'correo', 'correos')}`)
     : s.tipo === 'restauracion' ? `${plural(s.subidos, 'correo restaurado', 'correos restaurados')} en ${s.destino}${s.fallos ? ` · ${plural(s.fallos, 'fallo', 'fallos')}` : ''}`

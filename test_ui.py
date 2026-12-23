@@ -33,6 +33,10 @@ class Falsa:
                                "correo": "carmen@mitienda.es", "fecha": "2026-12-20T09:00:00",
                                "problema": CLAVE_MALA}]}
 
+    def espacio(self):
+        return {"discos": [{"nombre": "C:", "total": 5e11, "libre": 5e10, "copias": 3e9, "segunda": 0,
+                            "buzones": [{"id": "a1", "correo": "carmen@mitienda.es", "bytes": 3e9}]}]}
+
     def historial(self, ident):
         return {"correo": "carmen@mitienda.es", "sucesos": self.inicio()["actividad"],
                 "carpetas": [{"nombre": "Entrada", "copiados": 3, "en_servidor": 4, "bien": False}]}

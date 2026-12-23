@@ -306,7 +306,8 @@ function seguridad(b) {
     <p class="${c.error ? 'estado mal' : 'quieta'}">${!segunda_ ? 'Recomendado: una segunda copia en un disco USB o NAS.' : c.error ? `Segunda copia: ${esc(c.error)}` : c.fecha ? `Segunda copia al día: ${esc(fecha(c.fecha))}.` : 'La segunda copia se hará con la próxima copia.'}</p>
     ${segunda_ ? '' : '<button type="button" class="btn claro mini" data-accion="segunda">Elegir dónde</button>'}
     <label class="campo">Lo que se borra del servidor<select id="conservar">${CONSERVAR.map(([v, n]) => `<option value="${v}" ${(b.conservar || 0) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-    <p class="quieta">Cuánto se guarda en este ordenador un correo que ya no está en el buzón. Lo que liberes con el programa no caduca nunca.</p></div>`;
+    <p class="quieta">Cuánto se guarda en este ordenador un correo que ya no está en el buzón. Nada se borra solo: lo que vence se señala aquí y lo quitas tú. Lo que liberes con el programa no vence nunca.</p>
+    ${b.conservar && b.por_vencer ? `<p class="estado mal">${plural(b.por_vencer.correos, 'correo ha pasado', 'correos han pasado')} del plazo (${pesa(b.por_vencer.bytes)}).</p><button type="button" class="btn claro mini" id="vencidos">Borrar de la copia</button>` : ''}</div>`;
 }
 
 function enlazaFicha(b) {
@@ -335,11 +336,40 @@ function enlazaFicha(b) {
     const r = await api.ensayar(id);
     if (r.error) { $('ensayar').disabled = false; $('ensayo').textContent = r.error; } else ficha(id, '', true);
   };
+  if ($('vencidos')) $('vencidos').onclick = async () => {
+    const v = b.por_vencer;
+    if (!await preguntar('¿Borrar de la copia?', `Se borrarán de este ordenador ${plural(v.correos, 'correo', 'correos')} (${pesa(v.bytes)}) que ya no están en el buzón. ${preferencias.segunda ? 'Si están en la segunda copia, allí se quedan.' : 'No tienes segunda copia: es la única que queda.'} No se puede deshacer.`, 'Borrar')) return;
+    let donde = 'aqui';
+    if (preferencias.segunda) donde = await pedirTexto('¿De dónde los borramos?', 'Borrar', {opciones: [['aqui', 'Solo de este ordenador'], ['dos', 'También de la segunda copia: no quedará ninguna']]});
+    if (!donde) return;
+    const r = await api.quitar_vencidos(id, donde === 'dos');
+    ficha(id, r.error || `${plural(r.borrados, 'correo borrado', 'correos borrados')} de la copia.`, true);
+  };
+  $('renombrar').onclick = async () => {
+    const n = await pedirTexto(`Un nombre para reconocer ${b.correo}. Déjalo vacío para quitarlo.`, 'Guardar', b.nombre || '');
+    if (n === null) return;
+    await api.renombrar(id, n);
+    ficha(id, '', true);
+  };
+  if ($('mover')) $('mover').onclick = async () => {
+    const c = await api.elegir_carpeta(b.carpeta);
+    if (!c) return;
+    if (!await preguntar('¿Mover la copia?', `La copia de ${b.correo} (${pesa(b.bytes)}) pasará a ${c}. La original no se quita hasta comprobar que la nueva está entera.`, 'Mover')) return;
+    const r = await api.mover_copias(c, id);
+    if (r.error) return ficha(id, r.error);
+    trabajo();
+  };
+  if ($('borrar-copia')) $('borrar-copia').onclick = async () => {
+    const escrito = await pedirTexto(`Vas a borrar de este ordenador toda la copia de ${b.correo} (${pesa(b.bytes)}).${b.liberados ? ` ${plural(b.liberados, 'correo que liberaste del servidor solo está', 'correos que liberaste del servidor solo están')} aquí.` : ''} La segunda copia no se toca. No se puede deshacer. Escribe la dirección para confirmar.`, 'Borrar la copia');
+    if (escrito === null) return;
+    const r = await api.borrar_copia(id, escrito);
+    ficha(id, r.error || 'Copia borrada. El buzón ya no se repite.', true);
+  };
   $('conservar').onchange = async () => {
     const meses = Number($('conservar').value);
     let r = await api.conservar(id, meses);
     if (r.confirmar) {
-      const si = await preguntar('Se borrarán copias', `De lo que ya no está en el buzón y lleve más de ${meses} meses así, se borrará la copia: es la única que queda. Ahora mismo serían ${plural(r.confirmar.correos, 'correo', 'correos')} (${pesa(r.confirmar.bytes)}); después, lo que vaya venciendo.`, 'Activar');
+      const si = await preguntar('Plazo para lo borrado', `Lo que ya no esté en el buzón y lleve más de ${meses} meses así quedará señalado para que lo borres tú. Ahora mismo serían ${plural(r.confirmar.correos, 'correo', 'correos')} (${pesa(r.confirmar.bytes)}).`, 'Activar');
       r = si ? await api.conservar(id, meses, true) : {};
     }
     delete $('conservar').dataset.tocado;

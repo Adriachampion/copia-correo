@@ -117,6 +117,84 @@ def espejo(origen, destino, parar=None):
     return copiados
 
 
+# --- sitio que ocupa y mudanza ------------------------------------------------
+def pesa(carpeta):
+    """Bytes que ocupa una carpeta con todo lo de dentro."""
+    total = 0
+    for raiz, _, nombres in os.walk(carpeta):
+        for nombre in nombres:
+            try:
+                total += os.stat(os.path.join(raiz, nombre)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _huella(ruta):
+    suma = hashlib.sha256()
+    with open(ruta, "rb") as archivo:
+        for trozo in iter(lambda: archivo.read(1 << 20), b""):
+            suma.update(trozo)
+    return suma.digest()
+
+
+def mudar(origen, destino, cambiar, parar=None, avance=None):
+    """Lleva la carpeta de un buzón a otro sitio. En el mismo disco se renombra;
+    entre discos se copia, se compara archivo a archivo y solo entonces se quita la
+    original. cambiar(): apunta el sitio nuevo; se llama antes de borrar nada.
+    Devuelve False si la original no se ha podido quitar del todo."""
+    origen, destino = Path(origen), Path(destino)
+    if destino.exists() and any(destino.iterdir()):
+        raise ValueError("Allí ya hay una carpeta con ese nombre.")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if destino.exists():
+        destino.rmdir()
+    try:
+        os.rename(origen, destino)
+    except OSError:
+        pass  # otro disco
+    else:
+        try:
+            cambiar()
+        except BaseException:
+            os.rename(destino, origen)
+            raise
+        return True
+    archivos = [Path(r) / n for r, _, nombres in os.walk(origen) for n in nombres]
+    if shutil.disk_usage(destino.parent).free < sum(a.stat().st_size for a in archivos) * 1.02:
+        raise ValueError("No hay sitio suficiente allí.")
+    try:
+        destino.mkdir()
+        for n, de in enumerate(archivos, 1):
+            if parar and parar():
+                raise cc.Cancelado()
+            a = destino / de.relative_to(origen)
+            a.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(de, a)
+            with open(a, "r+b") as escrito:
+                os.fsync(escrito.fileno())  # que esté en el disco antes de quitar la otra
+            if _huella(de) != _huella(a):
+                raise ValueError("Lo copiado no coincide: el disco de destino falla.")
+            if avance:
+                avance(n, len(archivos))
+        cambiar()
+    except BaseException:
+        shutil.rmtree(destino, ignore_errors=True)  # la original está intacta
+        raise
+    entera = True
+    for de in archivos:
+        try:
+            de.unlink()
+        except OSError:
+            entera = False
+    for raiz, _, _ in os.walk(origen, topdown=False):
+        try:
+            os.rmdir(raiz)
+        except OSError:
+            entera = False
+    return entera
+
+
 # --- ensayo de recuperación --------------------------------------------------
 def ensayo(carpeta, cuantos=25, azar=random):
     """Abre correos al azar de la copia y confirma que están enteros y se leen."""
@@ -300,13 +378,25 @@ def marcar_de_internet(ruta):
 
 # --- cuánto conservar de lo que ya no está en el servidor --------------------
 PLAZOS = (0, 3, 6, 12, 24)  # meses; 0 es para siempre
+def _dar_de_baja(directorio, claves):
+    """Primero el índice: un corte deja un archivo de más, no una falta."""
+    with (directorio / "indice.jsonl").open("a", encoding="utf-8") as salida:
+        salida.write("\n" + "".join(json.dumps({"clave": k, "baja": True, "caducado": True}) + "\n"
+                                    for k in claves))
+        salida.flush()
+        os.fsync(salida.fileno())
+    for k in claves:
+        (directorio / f"{k}.eml").unlink(missing_ok=True)
 
 
-def rotar(carpeta, meses, ahora=None, borrar=True):
-    """Apunta desde cuándo falta cada correo en el servidor y, si hay plazo, quita
-    de la copia los que lo pasan. Solo tras una copia completa. Lo liberado con el
-    programa no se toca nunca: es su única copia. Devuelve (correos, bytes)."""
+def rotar(carpeta, meses, ahora=None, quitar=False, segunda=None):
+    """Apunta desde cuándo falta cada correo en el servidor y cuenta los que pasan
+    del plazo. La copia de este ordenador nunca se borra sola: solo con quitar=True,
+    que se pide a mano. segunda: la carpeta de este buzón en la segunda copia, si
+    además hay que quitarlos de allí. Lo liberado con el programa no vence nunca.
+    Devuelve (correos, bytes) vencidos."""
     ahora = ahora or datetime.now()
+    hoy = ahora.date().isoformat()
     limite = (ahora - timedelta(days=meses * 30.44)).date().isoformat() if meses else None
     cuantos = octetos = 0
     for meta in Path(carpeta).glob("*/carpeta.json"):
@@ -321,21 +411,16 @@ def rotar(carpeta, meses, ahora=None, borrar=True):
             antes = {}
         indice = cc.leer_indice(directorio)
         liberados = set(cc.anotados_como_liberados(directorio))
-        idos = {k: str(antes.get(k) or ahora.date().isoformat())
+        idos = {k: str(antes.get(k) or hoy)
                 for k in indice if k not in presentes and k not in liberados}
-        fuera = [k for k, desde in idos.items() if limite and desde <= limite]
-        cuantos += len(fuera)
-        octetos += sum(indice[k]["bytes"] for k in fuera)
-        if not borrar:
-            continue
-        if fuera:  # primero el índice: un corte deja un archivo de más, no una falta
-            with (directorio / "indice.jsonl").open("a", encoding="utf-8") as salida:
-                salida.write("\n" + "".join(json.dumps({"clave": k, "baja": True, "caducado": True}) + "\n"
-                                            for k in fuera))
-                salida.flush()
-                os.fsync(salida.fileno())
-            for k in fuera:
-                (directorio / f"{k}.eml").unlink(missing_ok=True)
+        vencidos = [k for k, desde in idos.items() if limite and desde <= limite]
+        cuantos += len(vencidos)
+        octetos += sum(indice[k]["bytes"] for k in vencidos)
+        if quitar and vencidos:
+            if segunda and (Path(segunda) / directorio.name / "indice.jsonl").is_file():
+                _dar_de_baja(Path(segunda) / directorio.name, vencidos)
+            _dar_de_baja(directorio, vencidos)
+            for k in vencidos:
                 del idos[k]
         if idos != antes:
             cc.escribir_json(directorio / "idos.json", idos)

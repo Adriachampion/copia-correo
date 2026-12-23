@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 import buzones as bz
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 log = logging.getLogger("copiacorreo")
 log.addHandler(logging.NullHandler())
 

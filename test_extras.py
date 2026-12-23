@@ -112,12 +112,119 @@ class Plazo(Con):
         idos = next(self.carpeta.glob("*/idos.json"))
         self.assertEqual(1, len(json.loads(idos.read_text())))
         despues = datetime.now() + timedelta(days=200)
-        self.assertEqual(0, extras.rotar(self.carpeta, 12, despues, borrar=False)[0])
-        self.assertEqual(1, extras.rotar(self.carpeta, 6, despues)[0])
+        self.assertEqual(0, extras.rotar(self.carpeta, 12, despues)[0])
+        self.assertEqual(1, extras.rotar(self.carpeta, 6, despues)[0])  # vence, pero no se borra
+        self.assertEqual(130, self.archivos())
+        self.assertEqual(1, extras.rotar(self.carpeta, 6, despues, quitar=True)[0])
         self.assertEqual(129, self.archivos())
         self.assertEqual([], cc.verificar(self.carpeta)[2])
         self.copiar()
         self.assertEqual(129, self.archivos())
+
+    def vencer(self):
+        """Un correo que ya no está en el buzón desde hace más que el plazo."""
+        del self.servidor.carpetas["INBOX"][0]
+        self.copiar()
+        idos = next(self.carpeta.glob("*/idos.json"))
+        clave = next(iter(json.loads(idos.read_text())))
+        idos.write_text(json.dumps({clave: "2020-01-01"}))
+
+    def test_ninguna_copia_automatica_borra_lo_vencido(self):
+        self.copiar()
+        self.api.conservar(self.id, 3, True)
+        self.vencer()
+        self.copiar()
+        self.assertEqual(130, self.archivos())
+        self.assertEqual(1, self.buzon()["por_vencer"]["correos"])
+        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id))
+        self.assertEqual(129, self.archivos())
+        self.assertIsNone(self.buzon()["por_vencer"])
+
+    def test_vencidos_de_las_dos_copias_solo_si_se_pide(self):
+        usb = self.tmp / "usb"
+        usb.mkdir()
+        bz.preferir(segunda=str(usb))
+        self.copiar()
+        self.api.conservar(self.id, 3, True)
+        self.vencer()
+        self.copiar()
+        segunda = next((usb / "ana@empresa.com").glob("*/carpeta.json")).parent
+        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id, True))
+        self.assertEqual(129, len(list(segunda.glob("*.eml"))))
+        self.assertEqual(129, self.archivos())
+
+    def test_borrar_la_copia_pide_la_direccion_y_respeta_lo_ajeno(self):
+        self.copiar()
+        ajeno = self.carpeta / "mis notas.txt"
+        ajeno.write_text("no es del programa")
+        self.assertIn("error", self.api.borrar_copia(self.id, "otra@empresa.com"))
+        self.assertEqual(130, self.archivos())
+        bz.actualizar(self.id, repetir="semana")
+        self.assertEqual({}, self.api.borrar_copia(self.id, " ANA@empresa.com "))
+        self.assertEqual(0, self.archivos())
+        self.assertEqual(["mis notas.txt"], [p.name for p in self.carpeta.iterdir()])
+        b = self.buzon()
+        self.assertEqual(("no", None, ""), (b["repetir"], b["ultima"], b["ultima_correcta"]))
+        self.assertIn("error", self.api.borrar_copia(self.id, "ana@empresa.com"))
+
+    def esperar(self):
+        while self.api.estado_trabajo()["activo"]:
+            time.sleep(0.02)
+        return self.api.estado_trabajo()["resultado"]
+
+    def otro_disco(self):
+        """Como si el destino fuera otro disco: no se puede renombrar."""
+        return mock.patch("os.rename", side_effect=OSError(17, "otro disco"))
+
+    def test_mover_a_otra_carpeta(self):
+        self.copiar()
+        nueva = self.tmp / "disco d"
+        self.assertEqual(1, self.api.que_mover(str(nueva))["buzones"])
+        self.assertEqual({}, self.api.mover_copias(str(nueva)) and {})
+        self.assertEqual("bien", self.esperar()["estado"])
+        self.assertFalse(self.carpeta.exists())
+        self.assertEqual(str(nueva), self.buzon()["destino"])
+        self.assertEqual(str(nueva), bz.preferencias()["destino"])
+        self.assertEqual([], cc.verificar(nueva / "ana@empresa.com")[2])
+
+    def test_entre_discos_se_compara_antes_de_quitar_la_original(self):
+        self.copiar()
+        nueva = self.tmp / "disco d"
+        with self.otro_disco():
+            self.api.mover_copias(str(nueva), self.id)
+            self.assertEqual("bien", self.esperar()["estado"])
+        self.assertFalse(self.carpeta.exists())
+        self.assertEqual(130, len(list((nueva / "ana@empresa.com").rglob("*.eml"))))
+
+    def test_si_lo_copiado_no_coincide_la_original_se_queda(self):
+        self.copiar()
+        nueva = self.tmp / "disco d"
+        with self.otro_disco(), mock.patch("shutil.copy2",
+                                           side_effect=lambda de, a: Path(a).write_bytes(b"roto")):
+            self.api.mover_copias(str(nueva), self.id)
+            self.assertEqual("problemas", self.esperar()["estado"])
+        self.assertEqual(130, self.archivos())
+        self.assertFalse((nueva / "ana@empresa.com").exists())
+        self.assertNotEqual(str(nueva), self.buzon()["destino"])
+
+    def test_no_pisa_una_carpeta_que_ya_existe(self):
+        self.copiar()
+        nueva = self.tmp / "disco d"
+        (nueva / "ana@empresa.com").mkdir(parents=True)
+        (nueva / "ana@empresa.com" / "algo.txt").write_text("x")
+        self.api.mover_copias(str(nueva), self.id)
+        self.assertEqual("problemas", self.esperar()["estado"])
+        self.assertEqual(130, self.archivos())
+
+    def test_espacio_por_disco(self):
+        self.copiar()
+        (d,) = self.api.espacio()["discos"]
+        self.assertEqual(extras.pesa(self.carpeta), d["copias"])
+        self.assertEqual(self.id, d["buzones"][0]["id"])
+
+    def test_nombre_propio(self):
+        self.api.renombrar(self.id, "  Ana   de ventas ")
+        self.assertEqual("Ana de ventas", self.buzon()["nombre"])
 
     def test_pide_confirmacion(self):
         self.copiar()
@@ -292,7 +399,7 @@ class Revision(Con):
         self.copiar()
         del self.servidor.carpetas["INBOX"][0]
         self.copiar()
-        extras.rotar(self.carpeta, 3, datetime.now() + timedelta(days=120))
+        extras.rotar(self.carpeta, 3, datetime.now() + timedelta(days=120), quitar=True)
         extras.espejo(self.carpeta, usb / "ana@empresa.com")
         local = next(self.carpeta.glob("*/carpeta.json")).parent
         self.assertEqual(129, len(cc.leer_indice(local)))

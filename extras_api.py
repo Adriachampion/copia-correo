@@ -3,6 +3,7 @@ import imaplib
 import json
 import os
 import re
+import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 import almacen
 import buzones as bz
 import copia_correo as cc
+import dav
 import extras
 import historial
 import pdf
@@ -70,6 +72,11 @@ def segunda_copia(ident, carpeta, parar=None):
     bz.actualizar(ident, copia2=estado)
 
 
+def apuntar_vencidos(ident, carpeta, meses):
+    cuantos, octetos = extras.rotar(carpeta, meses)
+    bz.actualizar(ident, por_vencer={"correos": cuantos, "bytes": octetos} if cuantos else None)
+
+
 def cambio_del_buzon(buzon, resumen):
     """Solo con la copia completa: si no, los números no dicen nada."""
     ahora = sum(f["en_servidor"] for f in resumen["carpetas"])
@@ -92,14 +99,14 @@ def tras_copia(buzon, carpeta, resumen, bien, progreso=None, parar=None):
     try:
         if resumen["completo"]:
             cambio_del_buzon(buzon, resumen)
-        ahora = bz.buscar(ident) or {}
-        if bien:  # con un aviso sin leer no se quita nada: puede ser un borrado masivo
-            extras.rotar(carpeta, 0 if ahora.get("alerta") else ahora.get("conservar", 0))
         if progreso:
             progreso({"comprobando": False, "segunda": bool(bz.preferencias()["segunda"])})
-        segunda_copia(ident, carpeta, parar)
+        segunda_copia(ident, carpeta, parar)  # antes del plazo: así ya está allí
         if progreso:
             progreso({"segunda": False})
+        ahora = bz.buscar(ident) or {}
+        if bien:
+            apuntar_vencidos(ident, carpeta, ahora.get("conservar", 0))
         if bien and extras.toca_ensayo(ahora):
             bz.actualizar(ident, ensayo=extras.ensayo(carpeta))
     except (OSError, ValueError, KeyError, TypeError, cc.ErrorDisco):
@@ -236,12 +243,180 @@ class Extras:
             return {"error": "Ese plazo no vale."}
         if meses and not confirmado:
             try:
-                cuantos, octetos = extras.rotar(carpeta, meses, borrar=False)
+                cuantos, octetos = extras.rotar(carpeta, meses)
             except OSError:
                 return {"error": "No se ha podido leer la copia."}
             return {"confirmar": {"correos": cuantos, "bytes": octetos}}
         bz.actualizar(ident, conservar=meses)
+        try:
+            apuntar_vencidos(ident, carpeta, meses)
+        except (OSError, cc.ErrorDisco):
+            log.warning("no se ha podido contar lo vencido", exc_info=True)
         return {}
+
+    def quitar_vencidos(self, ident, tambien_segunda=False):
+        """Borra lo que pasó del plazo. Solo a mano y con la pantalla preguntando."""
+        buzon, carpeta = self._de(ident)
+        if not buzon or not buzon.get("conservar"):
+            return {"error": "Este buzón no tiene plazo."}
+        if buzon.get("alerta"):
+            return {"error": "Revisa antes el aviso de este buzón."}
+        segunda = None
+        if tambien_segunda:
+            destino = bz.preferencias()["segunda"]
+            if not destino or not os.path.isdir(destino):
+                return {"error": "La segunda copia no está conectada."}
+        try:
+            with bz.bloqueo(ident):
+                if tambien_segunda:
+                    segunda = extras.sitio_de(larga(destino), carpeta.name, ident)
+                cuantos, octetos = extras.rotar(carpeta, buzon["conservar"], quitar=True,
+                                                segunda=segunda)
+                bz.actualizar(ident, por_vencer=None)
+        except bz.Ocupado:
+            return {"error": "Espera a que termine la copia."}
+        except (OSError, cc.ErrorDisco):
+            log.exception("quitar vencidos")
+            return {"error": "No se han podido borrar todos. Comprueba el disco."}
+        historial.anotar(ident, "borrado_copia", estado="bien", borrados=cuantos, bytes=octetos)
+        return {"borrados": cuantos}
+
+    def renombrar(self, ident, nombre):
+        """Un nombre para reconocer el buzón; la cuenta y la carpeta no cambian."""
+        if not bz.buscar(ident):
+            return {"error": "Ese buzón ya no está."}
+        bz.actualizar(ident, nombre=" ".join(str(nombre).split())[:40])
+        return {}
+
+    def borrar_copia(self, ident, escrito):
+        """Borra de este ordenador toda la copia de un buzón. Hay que escribir su
+        dirección. Solo se toca lo que puso el programa; la segunda copia se queda."""
+        buzon, carpeta = self._de(ident)
+        if not buzon:
+            return {"error": "Ese buzón ya no está."}
+        if str(escrito).strip().casefold() != buzon["correo"].casefold():
+            return {"error": "La dirección no coincide: no se ha borrado nada."}
+        if not (carpeta / "resumen.json").is_file():
+            return {"error": "No encontramos la carpeta de la copia."}
+        if any(b["id"] != ident and larga(bz.carpeta_de(b)) == carpeta for b in bz.cargar()):
+            return {"error": "Otro buzón usa la misma carpeta: quítalo antes."}
+        try:
+            with bz.bloqueo(ident):
+                # primero se deja de copiar: si no, la tarea la volvería a bajar
+                self._programar(ident, "no", "")
+                bz.actualizar(ident, repetir="no", limpieza=0)
+                (carpeta / "resumen.json").unlink()
+                for sitio in carpeta.iterdir():
+                    if sitio.is_dir() and (sitio.name == dav.CARPETA or (sitio / "carpeta.json").is_file()):
+                        shutil.rmtree(sitio)
+                if not any(carpeta.iterdir()):
+                    carpeta.rmdir()
+                bz.actualizar(ident, ultima=None, ultima_correcta="", correos_correctos=0,
+                              bytes_correctos=0, contactos=None, citas=None, liberados=0,
+                              ensayo=None, alerta=None, por_vencer=None, en_servidor=None)
+        except bz.Ocupado:
+            return {"error": "Espera a que termine la copia."}
+        except (OSError, RuntimeError):
+            log.exception("borrar copia")
+            return {"error": "No se ha podido borrar todo. Cierra lo que esté usando la carpeta."}
+        historial.anotar(ident, "borrado_copia", estado="bien", todo=True)
+        return {}
+
+    # --- sitio y mudanza --------------------------------------------------------
+    def _por_mover(self, destino, ident=None):
+        """Los buzones con copia que no están ya en destino."""
+        destino = os.path.normcase(os.path.abspath(destino))
+        return [b for b in bz.cargar()
+                if (ident is None or b["id"] == ident)
+                and (bz.carpeta_de(b) / "resumen.json").is_file()
+                and os.path.normcase(os.path.abspath(bz.carpeta_de(b).parent)) != destino]
+
+    def que_mover(self, destino):
+        lista = self._por_mover(str(destino))
+        return {"buzones": len(lista), "bytes": sum(extras.pesa(larga(bz.carpeta_de(b))) for b in lista)}
+
+    def mover_copias(self, destino, ident=None):
+        """Lleva las copias (todas o una) a otra carpeta. Cada original se quita
+        solo cuando la nueva está entera."""
+        destino = str(destino)
+        if not os.path.isabs(destino):
+            return {"error": "Elige una carpeta."}
+        segunda = bz.preferencias()["segunda"]
+        if segunda and (extras.dentro(destino, segunda) or extras.dentro(segunda, destino)):
+            return {"error": "Esa carpeta es la de la segunda copia: elige otra."}
+        lista = self._por_mover(destino, ident)
+        if any(extras.dentro(destino, bz.carpeta_de(b)) for b in bz.cargar()):
+            return {"error": "Esa carpeta está dentro de una copia: elige otra."}
+        if ident is None:
+            bz.preferir(destino=destino)  # las copias nuevas, también
+        if not lista:
+            return {"error": "No hay ninguna copia que mover."}
+
+        def funcion(progreso, parar):
+            hechos = []
+            for b in lista:
+                if parar():
+                    break
+                progreso({"correo": b["correo"], "hechos": 0, "total": 0})
+                origen = larga(bz.carpeta_de(b))
+                problema = ""
+                try:
+                    with bz.bloqueo(b["id"]):
+                        entera = extras.mudar(
+                            origen, larga(destino) / origen.name,
+                            lambda: bz.actualizar(b["id"], destino=destino), parar,
+                            lambda n, total: progreso({"hechos": n, "total": total}))
+                    if not entera:
+                        problema = "Movida, pero queda algo en la carpeta antigua: puedes borrarlo."
+                except bz.Ocupado:
+                    problema = "Se estaba copiando: no se ha movido."
+                except cc.Cancelado:
+                    break
+                except ValueError as e:
+                    problema = f"No se ha movido. {e}"
+                except (OSError, cc.ErrorDisco):
+                    log.exception("mover")
+                    problema = "No se ha movido: no se puede leer o escribir. Sigue donde estaba."
+                hechos.append({"id": b["id"], "correo": b["correo"], "problema": problema,
+                               "estado": "problemas" if problema else "bien"})
+            bien = len(hechos) == len(lista) and all(h["estado"] == "bien" for h in hechos)
+            return {"estado": "cancelada" if parar() else "bien" if bien else "problemas",
+                    "buzones": hechos, "sin_clave": []}
+
+        return self._lanzar({"tipo": "mover", "correo": ""}, funcion)
+
+    def espacio(self):
+        """Lo que ocupan las copias en cada disco, contado archivo a archivo."""
+        discos = {}
+
+        def disco(ruta):
+            nombre = os.path.splitdrive(os.path.abspath(ruta))[0].upper()
+            if nombre not in discos:
+                try:
+                    uso = shutil.disk_usage(nombre + os.sep)
+                    total, libre = uso.total, uso.free
+                except OSError:
+                    total = libre = None
+                discos[nombre] = {"nombre": nombre, "total": total, "libre": libre,
+                                  "copias": 0, "segunda": 0, "buzones": []}
+            return discos[nombre]
+
+        for b in bz.cargar():
+            carpeta = bz.carpeta_de(b)
+            if not carpeta.is_dir():
+                continue
+            ocupa = extras.pesa(larga(carpeta))
+            d = disco(carpeta)
+            d["copias"] += ocupa
+            d["buzones"].append({"id": b["id"], "correo": b.get("nombre") or b["correo"], "bytes": ocupa})
+        segunda = bz.preferencias()["segunda"]
+        if segunda and os.path.isdir(segunda):
+            # solo las carpetas que puso el programa
+            disco(segunda)["segunda"] = sum(extras.pesa(c) for c in larga(segunda).iterdir()
+                                            if (c / ".buzon").is_file())
+        for d in discos.values():
+            d["buzones"].sort(key=lambda x: -x["bytes"])
+        return {"discos": list(discos.values())}
 
     # --- informe ---------------------------------------------------------------
     def informe(self, datos):
@@ -346,7 +521,7 @@ class Extras:
                     self._claves.pop(ident, None)
                     hasta = (date.today() + timedelta(days=meses * 30.44)).isoformat() if meses else ""
                     bz.actualizar(ident, archivado=date.today().isoformat(), conservar_hasta=hasta,
-                                  repetir="no", limpieza=0, conservar=0, recordar=False, alerta=None)
+                                  repetir="no", limpieza=0, conservar=0, por_vencer=None, recordar=False, alerta=None)
             except (cc.Cancelado, bz.Ocupado):
                 return {**resultado, "estado": "cancelada", "problemas": ["No se ha archivado."]}
             return resultado
