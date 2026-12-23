@@ -11,6 +11,7 @@ import ssl
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -31,7 +32,17 @@ from registro import VERSION, log
 AYUDA = "hola@thebits.net"
 ENLACES = (f"mailto:{AYUDA}", "https://support.google.com/accounts/answer/185833?hl=es")
 MARGEN_DISCO = 200_000_000
+ULTIMA = "https://api.github.com/repos/Adriachampion/copia-correo/releases/latest"
+DESCARGAS = "https://github.com/Adriachampion/copia-correo/releases/latest"
+NUMERO = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
 HORA = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def pedir_ultima():
+    """La etiqueta de la última versión publicada. No manda nada del usuario."""
+    peticion = urllib.request.Request(ULTIMA, headers={"User-Agent": "CopiaCorreo"})
+    with urllib.request.urlopen(peticion, timeout=8) as respuesta:
+        return json.load(respuesta)["tag_name"]
 
 
 class Aviso(Exception):
@@ -453,6 +464,26 @@ class Api(extras_api.Extras):
                                             if not b.get("archivado")), libre_en_disco(destino)),
                 "semanas": [d.isoformat() for d in lunes()]}
 
+    _ultima = staticmethod(pedir_ultima)
+
+    def hay_version(self):
+        """Solo avisa: descargar e instalar lo decide quien usa el programa."""
+        if not bz.preferencias()["avisar_version"]:
+            return {}
+        try:
+            nueva = NUMERO.fullmatch(str(self._ultima()))
+        except Exception as error:  # sin red, GitHub caído o respuesta rara: no molesta
+            log.info("no se ha podido mirar si hay versión nueva: %s", type(error).__name__)
+            return {}
+        partes = tuple(map(int, nueva.groups())) if nueva else ()
+        if partes <= tuple(map(int, VERSION.split("."))):
+            return {}
+        return {"version": ".".join(map(str, partes))}
+
+    def abrir_descargas(self):
+        webbrowser.open(DESCARGAS)
+        return {}
+
     def preferir(self, cambios):
         """Ajustes del programa. Solo entran los valores que se conocen."""
         validos = {}
@@ -471,6 +502,8 @@ class Api(extras_api.Extras):
         for k in ("franja_desde", "franja_hasta"):
             if k in cambios and (cambios[k] == "" or HORA.match(str(cambios[k]))):
                 validos[k] = str(cambios[k])
+        if isinstance(cambios.get("avisar_version"), bool):
+            validos["avisar_version"] = cambios["avisar_version"]
         if isinstance(cambios.get("bandeja"), bool):
             validos["bandeja"] = cambios["bandeja"]
         if isinstance(cambios.get("plegadas"), list):

@@ -569,7 +569,8 @@ async function ajustesPrograma(aviso) {
     <li><div><b>Carpeta de las copias</b><small>${esc(datos.destino)}</small><small>Al cambiarla puedes mover también las copias que ya hay.</small></div><button type="button" class="btn claro mini" id="carpeta">Cambiar</button></li></ul></div>
     <div class="caja"><h2>Automático</h2>${nada('Las copias programadas se hacen aunque el programa esté cerrado, con la sesión de Windows iniciada.')}
     ${datos.portable ? '' : `<label class="opcion"><span>Abrir al encender el ordenador<small>Se abre minimizado. No hace falta para las copias.</small></span><input type="checkbox" id="arranque" ${preferencias.arranque ? 'checked' : ''}></label>`}
-    <label class="opcion"><span>Quedarse junto al reloj<small>Al cerrar la ventana el programa sigue ahí, con el estado y «Copiar todos».</small></span><input type="checkbox" id="bandeja" ${preferencias.bandeja ? 'checked' : ''}></label></div>
+    <label class="opcion"><span>Quedarse junto al reloj<small>Al cerrar la ventana el programa sigue ahí, con el estado y «Copiar todos».</small></span><input type="checkbox" id="bandeja" ${preferencias.bandeja ? 'checked' : ''}></label>
+    <label class="opcion"><span>Avisar si hay una versión nueva<small>Lo mira en GitHub al abrir. No envía nada de tus buzones.</small></span><input type="checkbox" id="avisar_version" ${preferencias.avisar_version !== false ? 'checked' : ''}></label></div>
     <div class="caja"><h2>Espacio</h2>
       <div id="discos" role="status"><p class="quieta">Calculando…</p></div>
       <label class="campo">Avisar si las copias pasan de<select id="aviso_gb">${[[0, 'No avisar'], [5, '5 GB'], [10, '10 GB'], [25, '25 GB'], [50, '50 GB'], [100, '100 GB'], [500, '500 GB']].map(([n, t]) => `<option value="${n}" ${preferencias.aviso_gb === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -585,6 +586,7 @@ async function ajustesPrograma(aviso) {
     </div><p class="error" id="fallo" role="alert" hidden></p>`);
   if (aviso) error($('fallo'), aviso);
   pintaEspacio();
+  $('avisar_version').onchange = async () => { await guardaPreferencias({avisar_version: $('avisar_version').checked}); mirarVersion(); };
   $('aviso_gb').onchange = () => guardaPreferencias({aviso_gb: Number($('aviso_gb').value)});
   $('limite').onchange = async () => { await guardaPreferencias({limite: Number($('limite').value)}); $('franja').hidden = !preferencias.limite; };
   for (const k of ['franja_desde', 'franja_hasta']) $(k).onchange = () => guardaPreferencias({[k]: $(k).value});
@@ -627,7 +629,7 @@ async function pintaEspacio() {
     const tope = Math.max(1, ...d.buzones.map(b => b.bytes));
     return `<h3>Disco ${esc(d.nombre)}${d.total == null ? '' : ` <small class="quieta">${pesa(d.total)}</small>`}</h3>
       <div class="disco" role="img" aria-label="${esc(partes.map(p => `${p[1]}: ${pesa(p[2])}`).join(', '))}">${partes.map(p => `<i class="${p[0]}" style="flex-grow:${p[2]}"></i>`).join('')}</div>
-      <ul class="clave">${partes.map(p => `<li><i class="${p[0]}" aria-hidden="true"></i>${p[1]} <b>${pesa(p[2])}</b></li>`).join('')}</ul>
+      <ul class="clave-disco">${partes.map(p => `<li><i class="${p[0]}" aria-hidden="true"></i>${p[1]} <b>${pesa(p[2])}</b></li>`).join('')}</ul>
       ${d.buzones.length ? `<ul class="barras">${d.buzones.slice(0, 8).map(b => `<li><button type="button" data-ficha="${b.id}"><span>${esc(b.correo)}</span><span><i style="width:${b.bytes / tope * 100}%"></i></span><span>${pesa(b.bytes)}</span></button></li>`).join('')}</ul>` : ''}`;
   }).join('') || '<p class="quieta">Todavía no hay copias.</p>';
 }
@@ -703,7 +705,14 @@ async function arrancar() {
   await carga();
   const t = await api.estado_trabajo();
   if (t.activo) trabajo(); else inicio();
+  mirarVersion(); // sin esperar: la pantalla no depende de internet
 }
+async function mirarVersion() {
+  const r = preferencias.avisar_version === false ? {} : await api.hay_version();
+  $('nueva-v').hidden = !r.version;
+  if (r.version) $('nueva-v').textContent = `Hay una versión nueva: ${r.version}`;
+}
+$('nueva-v').onclick = () => api.abrir_descargas();
 $('anio').textContent = new Date().getFullYear();
 window.addEventListener('pywebviewready', arrancar);
 arrancar();

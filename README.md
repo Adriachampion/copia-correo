@@ -39,6 +39,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 - **Archivo** de buzones de personas que se van, **cambio de hosting** paso a paso y lista de adjuntos grandes.
 - **Icono junto al reloj**, horario y límite de velocidad.
 - **Espacio**: cuánto ocupan las copias en cada disco, mover o borrar una copia y aviso de tamaño. Ninguna copia se borra sola.
+- **Versiones nuevas**: al abrir avisa si hay una publicada; no descarga ni instala nada solo, y se puede apagar en Ajustes.
 
 ## Tu correo y tus contraseñas
 

@@ -459,5 +459,23 @@ class Bandeja(unittest.TestCase):
         self.assertTrue(llamado.wait(3))
 
 
+class VersionNueva(Con):
+    def test_avisa_solo_si_es_posterior_calla_si_falla_y_se_puede_apagar(self):
+        with mock.patch("app_api.VERSION", "1.4.1"):
+            for etiqueta, esperado in (("v1.5.0", {"version": "1.5.0"}), ("v1.10.0", {"version": "1.10.0"}),
+                                       ("v1.4.1", {}), ("v1.4.0", {}), ("v9<script>", {}), (None, {})):
+                self.api._ultima = lambda: etiqueta
+                self.assertEqual(esperado, self.api.hay_version(), etiqueta)
+
+            def sin_red():
+                raise OSError("sin internet")
+            self.api._ultima = sin_red
+            self.assertEqual({}, self.api.hay_version())
+
+            self.api._ultima = lambda: self.fail("apagado no se consulta")
+            self.api.preferir({"avisar_version": False})
+            self.assertEqual({}, self.api.hay_version())
+
+
 if __name__ == "__main__":
     unittest.main()

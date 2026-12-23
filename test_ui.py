@@ -33,6 +33,9 @@ class Falsa:
                                "correo": "carmen@mitienda.es", "fecha": "2026-12-20T09:00:00",
                                "problema": CLAVE_MALA}]}
 
+    def hay_version(self):
+        return {"version": "9.0.0"}
+
     def espacio(self):
         return {"discos": [{"nombre": "C:", "total": 5e11, "libre": 5e10, "copias": 3e9, "segunda": 0,
                             "buzones": [{"id": "a1", "correo": "carmen@mitienda.es", "bytes": 3e9}]}]}
