@@ -141,6 +141,12 @@ def escenas(falsa, mira, haz):
     haz("q('[data-accion=copiar]').click()")
     haz("q('#si-pregunta').click()")
     r["31"] = mira("q('#dlg-pregunta').open")
+    inicio(buzones=[buzon(), buzon(id="a2", correo="ventas@mitienda.es")])
+    ir("buzones")
+    ir("buscar")
+    haz("q('[data-accion=buscar][data-id=a2]').click()")
+    haz("q('[data-accion=volver]').click()")
+    r["33"] = mira("q('h1').textContent")
     ir("ayuda")
     r["32"] = mira("[q('#enviar-opinion').textContent, q('#escribir').textContent]")
     alta()
@@ -269,6 +275,11 @@ def nuevas(falsa, mira, haz):
         for (const [el, tipo] of [[de, 'dragstart'], [a, 'dragover'], [a, 'drop'], [de, 'dragend']])
           el.dispatchEvent(new DragEvent(tipo, {bubbles: true, cancelable: true, dataTransfer: t}))""")
     r["arrastre"] = [[x["id"], x["seccion"] != ""] for x in getattr(falsa, "ordenado", {}).get("buzones", [])]
+    haz("buzones()")
+    haz("""const c = q('li.buzon[data-ficha=a1] small.estado');
+        for (const [tipo, detail] of [['click', 1], ['click', 2], ['dblclick', 2]])
+          c.dispatchEvent(new MouseEvent(tipo, {bubbles: true, detail}))""")
+    r["doble"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
     haz("ficha('a1')")
     haz("escribe('#o-etiqueta', 'Nueva'); q('#o-nueva').requestSubmit()")
     r["etiquetas"] = mira("todos('#organizar [data-quita]').length")
@@ -343,6 +354,7 @@ class Ventana(unittest.TestCase):
         self.assertIn("2en total", r["inicio"].replace(" 2 ", "2"))
         self.assertEqual(3, r["grupos"])
         self.assertEqual([["a2", True], ["a1", True], ["a3", False]], r["arrastre"])
+        self.assertEqual([True, 0], r["doble"])  # abre la ficha y no cambia lo marcado
         self.assertEqual((3, "", 1, []), (r["etiquetas"], r["campo"], r["grandes"], r["vacias"]))
         self.assertEqual([[], 0], r["fallos"])
 
@@ -402,6 +414,9 @@ class Ventana(unittest.TestCase):
 
     def test_31_contrasena_vacia_no_cierra_el_aviso(self):
         self.assertTrue(self.visto("31"))
+
+    def test_33_volver_de_un_buzon_buscado_vuelve_a_buscar(self):
+        self.assertEqual("Buscar", self.visto("33"))
 
     def test_32_los_botones_dicen_que_abren_el_correo(self):
         for texto in self.visto("32"):

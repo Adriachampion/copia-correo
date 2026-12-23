@@ -483,3 +483,29 @@ button.quita { min-width: var(--alto-mini); min-height: var(--alto-mini); }
 .maestro[hidden] { display: none; }
 #ajustes details { margin: 10px 0 14px; }
 label.campo .quieta { display: block; text-align: left; margin: 6px 0 0; font-weight: 400; }
+/* ---- Buzones: marcar y arrastrar ---- */
+.lista input[type=checkbox] { width: 22px; height: 22px; }
+.lista li.buzon { user-select: none; transition: background var(--tb-dur-fast), box-shadow var(--tb-dur-fast), opacity var(--tb-dur-fast); }
+.lista li.buzon[draggable=true] { cursor: pointer; }
+.lista li.buzon[draggable=true]:active { cursor: grabbing; }
+.lista li.buzon.marcado, .lista li.buzon.marcado:hover { background: var(--tb-ts-orange-soft); box-shadow: inset 4px 0 0 var(--tb-ts-orange); }
+.lista li.buzon .botones { display: flex; gap: 8px; }
+.lista li.llevado { opacity: .35; outline: 2px dashed var(--tb-gray-500); outline-offset: -3px; }
+.lista li.buzon.encima, .lista li.encima { box-shadow: inset 0 4px 0 var(--tb-ts-orange); padding-top: 28px; }
+.lista li.grupo-t.destino, .lista li.grupo-t.destino.encima { background: var(--tb-ts-orange-soft); box-shadow: inset 0 0 0 2px var(--tb-ts-orange); padding-top: 8px; }
+.lista.arrastrando li.buzon:hover { background: transparent; }
+.lista li.recien { animation: recien 1.5s ease-out; }
+@keyframes recien { from { background: var(--tb-ts-orange-soft); } to { background: transparent; } }
+.fantasma { position: fixed; top: 0; left: 0; z-index: 9; max-width: 320px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 10px 18px; border-radius: 999px; background: var(--tb-ts-orange); color: #112233; font-weight: 700; box-shadow: 0 10px 28px rgb(0 0 0 / .35); pointer-events: none; }
+@media (max-width: 560px) { .lista li > .botones { grid-column: 2; justify-self: start; } }
+/* ---- Qué es cada cosa ---- */
+.titulo .explica { flex-basis: 100%; margin: 0; color: var(--tb-gray-600); font-size: var(--t-menor); text-align: left; }
+.caja h2 + .explica { margin: -4px 0 12px; color: var(--tb-gray-600); font-size: var(--t-menor); }
+.opciones-v { display: grid; gap: 10px; }
+.opciones-v button { display: flex; align-items: center; gap: 18px; width: 100%; text-align: left; border: 0; border-radius: 20px; background: var(--tb-white); padding: 18px 22px; }
+.opciones-v button:hover { box-shadow: 0 0 0 2px var(--tb-ts-blue); }
+.opciones-v svg { flex: none; width: 48px; height: 48px; padding: 12px; border-radius: 14px; background: var(--tb-gray-100); }
+.opciones-v span { flex: 1; min-width: 0; }
+.opciones-v b { display: block; font-size: var(--t-sub); }
+.opciones-v small { display: block; color: var(--tb-gray-600); }
+.opciones-v i { font-style: normal; font-size: 22px; color: var(--tb-gray-500); }

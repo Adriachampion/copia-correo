@@ -134,7 +134,7 @@ const DEL_BORRADOR = ['correo', 'destino', 'repetir', 'hora', 'servidor', 'puert
 function nuevo() {
   seccion('nuevo');
   vuelta = {vista: 'nuevo'};
-  pinta(`${titulo('¿Qué buzón <em>copiamos</em>?')}
+  pinta(`${titulo('¿Qué buzón <em>copiamos</em>?', '', 'Escribe tu dirección y contraseña para hacer la primera copia.')}
     <form class="tarjeta" id="alta" novalidate>
       <label class="campo">Correo<input type="email" id="correo" placeholder="nombre@tuempresa.com" autocomplete="off" spellcheck="false"></label>
       <label class="campo">Contraseña<input type="password" id="clave" autocomplete="off"><small class="quieta">La misma con la que entras a tu correo.</small></label>

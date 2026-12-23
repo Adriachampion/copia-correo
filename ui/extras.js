@@ -105,23 +105,45 @@ async function informe(seccionI) {
 
 /* ---- Arrastrar y soltar ---- */
 let arrastrado = null; // {buzon: id} o {seccion: nombre}
+let recien = new Set();  // lo recién soltado se ilumina un momento
+
 function arrastre(ul) {
+  const limpia = () => {
+    ul.querySelectorAll('.encima, .llevado, .destino').forEach(x => x.classList.remove('encima', 'llevado', 'destino'));
+    ul.classList.remove('arrastrando');
+    document.querySelector('.fantasma')?.remove();
+  };
+  const seccionDe = li => li.dataset.ficha ? datos.buzones.find(b => b.id === li.dataset.ficha).seccion : li.dataset.sec;
   ul.ondragstart = e => {
     const li = e.target.closest('li[draggable="true"]');
     if (!li) return;
-    arrastrado = li.dataset.ficha ? {buzon: li.dataset.ficha} : {seccion: li.dataset.sec};
+    const id = li.dataset.ficha;
+    // si el que coges está marcado, van todos los marcados
+    const ids = !id ? [] : lista_.marcados.has(id) ? [...lista_.marcados] : [id];
+    arrastrado = id ? {buzon: id, ids} : {seccion: li.dataset.sec};
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', '');
-    li.classList.add('llevado');
+    const f = document.createElement('div');
+    f.className = 'fantasma';
+    f.textContent = !id ? `Sección ${li.dataset.sec}` : ids.length > 1 ? `${ids.length} buzones` : datos.buzones.find(b => b.id === id).correo;
+    document.body.append(f);
+    e.dataTransfer.setDragImage(f, 16, 20);
+    setTimeout(() => { // después de la foto, para que el fantasma no salga apagado
+      f.style.visibility = 'hidden';
+      ul.classList.add('arrastrando');
+      for (const x of ul.querySelectorAll('li[data-ficha]')) if (ids.includes(x.dataset.ficha)) x.classList.add('llevado');
+      li.classList.add('llevado');
+    });
   };
-  const limpia = () => ul.querySelectorAll('.encima, .llevado').forEach(x => x.classList.remove('encima', 'llevado'));
   ul.ondragend = () => { limpia(); arrastrado = null; };
   ul.ondragover = e => {
     const li = e.target.closest('li[data-ficha][draggable], li[data-sec]');
-    if (!arrastrado || !li) return;
+    if (!arrastrado || !li || (arrastrado.seccion && !seccionDe(li))) return;
     e.preventDefault();
-    ul.querySelectorAll('.encima').forEach(x => x.classList.remove('encima'));
-    li.classList.add('encima');
+    ul.querySelectorAll('.encima, .destino').forEach(x => x.classList.remove('encima', 'destino'));
+    if (!li.classList.contains('llevado')) li.classList.add('encima');
+    const s = seccionDe(li);
+    ul.querySelector(`li.grupo-t[data-sec="${CSS.escape(s || '')}"]`)?.classList.add('destino');
   };
   ul.ondrop = async e => {
     const li = e.target.closest('li[data-ficha][draggable], li[data-sec]');
@@ -130,10 +152,13 @@ function arrastre(ul) {
     arrastrado = null;
     if (!que || !li) return;
     e.preventDefault();
-    const destino = li.dataset.ficha ? datos.buzones.find(b => b.id === li.dataset.ficha).seccion : li.dataset.sec;
+    const destino = seccionDe(li);
     if (que.buzon) {
-      if (que.buzon === li.dataset.ficha) return;
-      return mueve([que.buzon], destino, li.dataset.ficha);
+      if (que.ids.includes(li.dataset.ficha)) return;
+      recien = new Set(que.ids);
+      await mueve(que.ids, destino, li.dataset.ficha);
+      setTimeout(() => { recien = new Set(); }, 1500);
+      return;
     }
     if (que.seccion === destino || !destino) return;
     const nombres = secciones().filter(n => n !== que.seccion);
