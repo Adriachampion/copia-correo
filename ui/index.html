@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; img-src 'self' data:; form-action 'none'; base-uri 'none'">
-<title>Copia de correo</title>
+<title>Thebits Mail Backup</title>
 <link rel="stylesheet" href="marca.css">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -27,6 +27,7 @@
   <footer>© <span id="anio"></span> Thebits Tech Solutions<span id="version"></span><button type="button" class="enlace" id="nueva-v" hidden>Hay una versión nueva</button></footer>
 </div>
 <div id="tip" role="tooltip" hidden></div>
+<div id="menu-ctx" role="menu" popover></div>
 
 <dialog id="dlg-opinion" aria-labelledby="t-opinion">
   <button type="button" class="icono cerrar" data-tip="Cerrar" aria-label="Cerrar" data-cerrar><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -65,6 +66,7 @@
 </dialog>
 <dialog id="dlg-texto" aria-labelledby="t-texto">
   <h2 id="t-texto"></h2>
+  <p id="x-texto" hidden></p>
   <form method="dialog">
     <input type="text" id="i-texto" maxlength="40" list="l-texto" autocomplete="off" aria-labelledby="t-texto">
     <select id="s-texto" aria-labelledby="t-texto"></select>
@@ -80,6 +82,15 @@
   <button class="mantener" type="button" id="mantener">Borrar</button>
   <p class="quieta" id="b-pista" role="status" style="min-height:1.4em"></p>
   <p class="pie"><button class="btn claro" type="button" data-cerrar id="b-cancelar">Cancelar</button></p>
+</dialog>
+
+<dialog id="dlg-copia" aria-labelledby="q-titulo" aria-describedby="q-texto">
+  <h2 id="q-titulo">¿Borrar la copia?</h2>
+  <p id="q-texto"></p>
+  <p class="nota" id="q-nota" hidden></p>
+  <button class="mantener" type="button" id="q-boton">Mantén pulsado para borrar</button>
+  <p class="quieta" id="q-pista" role="status" style="min-height:1.4em"></p>
+  <p class="pie"><button class="btn claro" type="button" data-cerrar>Volver</button></p>
 </dialog>
 
 <dialog id="dlg-muestra" aria-labelledby="m-titulo">

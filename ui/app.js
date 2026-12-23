@@ -146,7 +146,7 @@ function nuevo() {
       <label class="campo">Guardar la copia en<span class="pegado"><input type="text" id="destino" value="${esc(datos.destino)}" readonly><button type="button" class="btn claro" id="cambiar">Cambiar</button></span></label>
       <p class="nota" id="nube" hidden><b>Esa carpeta se sube a OneDrive.</b> Tu correo, sin cifrar, acabaría en la nube. Elige otra si no es lo que quieres.</p>
       <label class="check"><input type="checkbox" id="recordar" checked> Recordar la contraseña en este ordenador</label>
-      <label class="campo">¿Cada cuánto?<select id="repetir">${opcionesRepetir('semana')}</select></label>
+      <label class="campo">¿Cada cuánto?<select id="repetir">${opcionesRepetir('no')}</select></label>
       <label class="campo" id="c-hora">A las<input type="time" id="hora" value="09:00"></label>
       <p class="quieta">Se copian tus carpetas, correos y adjuntos, y los contactos y calendarios si tu servidor los ofrece.</p>
       <p class="error" id="fallo" role="alert" hidden></p>
@@ -228,7 +228,7 @@ function varias(restaurando) {
       <label class="check"><input type="checkbox" id="ver"> Ver las contraseñas</label>
       ${restaurando ? `<label class="campo">Servidor nuevo, solo si cambias de hosting<input type="text" id="servidor" placeholder="mail.tuempresa.com" spellcheck="false"></label>
         <label class="campo">Qué<select id="que"><option value="todo">Todo lo guardado</option><option value="ultima">Lo que había en la última copia</option></select></label>`
-    : `<label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('semana')}</select></label>
+    : `<label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('no')}</select></label>
         <label class="campo">A las<input type="time" id="hora" value="13:00"></label>
         <p class="quieta">Las contraseñas se guardan en el Administrador de credenciales de Windows, no en un archivo.</p>`}
       <p class="error" id="fallo" role="alert" hidden></p>
@@ -488,7 +488,7 @@ async function restaurar(id, previo) {
     const otroBuzon = correoDeLaCopia() && e.correo.toLowerCase() !== correoDeLaCopia();
     pinta(`<h1>¿Lo <em>restauramos</em>?</h1>
       <div class="tarjeta" style="text-align:center"><p class="cifra">${miles(cuantos)}</p><p>${cuantos === 1 ? 'correo' : 'correos'} a</p>
-      <p style="font-size:1.25rem;font-weight:600;overflow-wrap:anywhere">${esc(e.correo)}</p>
+      <p style="font-size:var(--t-sub);font-weight:600;overflow-wrap:anywhere">${esc(e.correo)}</p>
       ${otroBuzon ? `<p class="nota" style="margin-top:12px"><b>Ojo:</b> no es el buzón de la copia (${esc(correoDeLaCopia())}).</p>` : ''}
       ${!e.solo && e.que === 'ultima' && !m.hay_ultima ? '<p class="nota" style="margin-top:12px">Esta copia es antigua: solo se puede restaurar todo lo guardado.</p>' : ''}
       <p style="color:var(--tb-gray-600);margin-top:10px">No se borra nada de ese buzón ni se repite lo que ya tiene.</p></div>

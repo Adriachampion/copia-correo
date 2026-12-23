@@ -1,4 +1,4 @@
-# Copia de correo
+# Thebits Mail Backup
 
 Guarda en tu ordenador una copia de tu correo (IMAP), compruébala y recupéralo cuando haga falta. Para Windows.
 
@@ -60,7 +60,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 
 ## Desinstalar
 
-Ajustes de Windows → Aplicaciones → Copia de correo. Tus copias no se borran.
+Ajustes de Windows → Aplicaciones → Thebits Mail Backup. Tus copias no se borran.
 
 ## Ayuda
 

@@ -1,4 +1,4 @@
-# Instala o actualiza «Copia de correo» con la última versión publicada.
+# Instala o actualiza «Thebits Mail Backup» con la última versión publicada.
 # Sin permisos de administrador. Comprueba el SHA-256 antes de ejecutar nada.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -26,10 +26,10 @@ try {
     Write-Host 'Instalando...'
     $proceso = Start-Process $exe -ArgumentList '/S' -Wait -PassThru
     if ($proceso.ExitCode -ne 0) {
-        Write-Host 'No se ha instalado. Cierra «Copia de correo» y repite el comando.'
+        Write-Host 'No se ha instalado. Cierra «Thebits Mail Backup» y repite el comando.'
         return
     }
-    Write-Host "Copia de correo $($version.tag_name) instalada. Ábrela desde el escritorio o el menú Inicio."
+    Write-Host "Thebits Mail Backup $($version.tag_name) instalada. Ábrela desde el escritorio o el menú Inicio."
 }
 finally {
     Remove-Item $carpeta -Recurse -Force -ErrorAction SilentlyContinue

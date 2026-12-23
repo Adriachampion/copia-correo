@@ -2,7 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 
-!define NOMBRE "Copia de correo"
+!define NOMBRE "Thebits Mail Backup"
 !define CLAVE "Software\Microsoft\Windows\CurrentVersion\Uninstall\CopiaCorreo"
 !define WEBVIEW "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -52,6 +52,9 @@ Section
   SetOutPath "$INSTDIR"
   File /r "dist\CopiaCorreo\*.*"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  ; el nombre anterior: fuera sus accesos, que no queden dos
+  Delete "$SMPROGRAMS\Copia de correo.lnk"
+  Delete "$DESKTOP\Copia de correo.lnk"
   CreateShortcut "$SMPROGRAMS\${NOMBRE}.lnk" "$INSTDIR\CopiaCorreo.exe"
   CreateShortcut "$DESKTOP\${NOMBRE}.lnk" "$INSTDIR\CopiaCorreo.exe"
   WriteRegStr HKCU "${CLAVE}" "DisplayName" "${NOMBRE}"

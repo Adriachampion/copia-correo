@@ -34,6 +34,15 @@ def seccion_de(buzon):
     return str(buzon.get("seccion", buzon.get("empresa", "")))
 
 
+def secciones_de(lista):
+    """La sección de cada buzón. La elegida a mano manda (también «ninguna»); si no hay
+    y los buzones son de varios dominios, cada uno va a la de su dominio."""
+    dominio = lambda b: str(b.get("correo", "")).rpartition("@")[2].lower()
+    varios = len({dominio(b) for b in lista if not b.get("archivado")}) > 1
+    return {b["id"]: seccion_de(b) if "seccion" in b or b.get("empresa")
+            else dominio(b)[:40] if varios else "" for b in lista}
+
+
 def etiquetas_de(buzon):
     if "etiquetas" in buzon:
         return [str(e) for e in buzon["etiquetas"]]
@@ -131,11 +140,15 @@ class Extras:
                    for n, b in enumerate(datos.get("buzones") or [])}
         with bz.cambiando():
             lista = bz.cargar()
+            solas = secciones_de(lista)
             for b in lista:
                 if b["id"] in puestos:
-                    b["orden"], b["seccion"] = puestos[b["id"]]
-                    if b["seccion"] and b["seccion"] not in secciones:
-                        secciones.append(b["seccion"])
+                    b["orden"], seccion = puestos[b["id"]]
+                    # la que sale sola no se apunta: así sigue siendo automática
+                    if seccion != solas[b["id"]] or "seccion" in b:
+                        b["seccion"] = seccion
+                    if seccion and seccion not in secciones:
+                        secciones.append(seccion)
             bz.guardar(lista)
         bz.preferir(secciones=secciones)
         return {}
@@ -288,14 +301,12 @@ class Extras:
         bz.actualizar(ident, nombre=" ".join(str(nombre).split())[:40])
         return {}
 
-    def borrar_copia(self, ident, escrito):
-        """Borra de este ordenador toda la copia de un buzón. Hay que escribir su
-        dirección. Solo se toca lo que puso el programa; la segunda copia se queda."""
+    def borrar_copia(self, ident):
+        """Borra de este ordenador toda la copia de un buzón. La pantalla exige mantener
+        pulsado. Solo se toca lo que puso el programa; la segunda copia se queda."""
         buzon, carpeta = self._de(ident)
         if not buzon:
             return {"error": "Ese buzón ya no está."}
-        if str(escrito).strip().casefold() != buzon["correo"].casefold():
-            return {"error": "La dirección no coincide: no se ha borrado nada."}
         if not (carpeta / "resumen.json").is_file():
             return {"error": "No encontramos la carpeta de la copia."}
         if any(b["id"] != ident and larga(bz.carpeta_de(b)) == carpeta for b in bz.cargar()):
@@ -424,21 +435,15 @@ class Extras:
         seccion, mes = str(datos.get("seccion", "")), str(datos.get("mes", ""))
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes):
             return {"error": "Ese mes no vale."}
-        lista = [b for b in bz.cargar() if not seccion or seccion_de(b) == seccion]
+        todos = bz.cargar()
+        suya = secciones_de(todos)
+        lista = [b for b in todos if not seccion or suya[b["id"]] == seccion]
         if not lista:
             return {"error": "No hay buzones en esa sección."}
         carpeta = str(datos.get("carpeta") or "") or self.elegir_carpeta("")
         if not carpeta:
             return {}
-        titulo = f"Copia de correo · {seccion or 'Todos los buzones'}"
-        doc = pdf.Documento()
-        doc.linea(titulo, 18, True)
-        doc.linea(f"Informe de {MESES[int(mes[5:]) - 1]} de {mes[:4]}, generado el "
-                  f"{datetime.now():%d/%m/%Y a las %H:%M}", 10)
-        doc.salto(14)
-        anchos = (190, 75, 75, 55, 60, 60)
-        doc.fila(("Buzón", "Estado", "Última copia", "Correos", "Copias bien", "Fallidas"), anchos, True)
-        notas = []
+        filas, notas = [], []
         for b in lista:
             sucesos = [s for s in historial.leer(b["id"])
                        if s["tipo"] == "copia" and str(s.get("fecha", "")).startswith(mes)]
@@ -450,8 +455,8 @@ class Extras:
             estado = ("Archivado" if b.get("archivado") else "Sin copia" if not ultima
                       else "Por revisar" if mal else "A salvo")
             correos = b.get("correos_correctos")
-            doc.fila((b["correo"], estado, "/".join(ultima.split("-")[::-1]) if ultima else "—",
-                      "—" if correos is None else correos, bien, len(sucesos) - bien), anchos)
+            filas.append((b["correo"], estado, "/".join(ultima.split("-")[::-1]) if ultima else "—",
+                          "—" if correos is None else correos, bien, len(sucesos) - bien))
             ensayo = b.get("ensayo") or {}
             if ensayo:
                 notas.append(f"{b['correo']}: ensayo de recuperación del "
@@ -459,14 +464,22 @@ class Extras:
                              f"{ensayo['revisados']} correos abiertos, {ensayo['fallos']} con fallo.")
             if b.get("alerta"):
                 notas.append(f"{b['correo']}: {b['alerta']['texto']}")
+        doc = pdf.Documento()
+        doc.banda(f"Informe de {MESES[int(mes[5:]) - 1]} de {mes[:4]}",
+                  f"{seccion or 'Todos los buzones'} · generado el {datetime.now():%d/%m/%Y a las %H:%M}")
+        total = sum(f[3] for f in filas if isinstance(f[3], int))
+        doc.tarjetas([(len(filas), "buzones"), (sum(f[1] == "A salvo" for f in filas), "a salvo"),
+                      (sum(f[1] == "Por revisar" for f in filas), "por revisar"),
+                      (f"{total:,}".replace(",", "."), "correos guardados")])
+        doc.tabla(("Buzón", "Estado", "Última copia", "Correos", "Bien", "Fallidas"),
+                  (195, 85, 85, 60, 40, 40), filas)
         if notas:
-            doc.salto(14)
-            doc.linea("Comprobaciones y avisos", 12, True)
+            doc.linea("Comprobaciones y avisos", 12, True, pdf.AZUL)
             for nota in notas:
                 doc.linea(nota, 9)
-        doc.salto(14)
+        doc.salto(10)
         doc.linea("«A salvo» significa que la última copia se completó y se verificó. El estado es "
-                  "el del día en que se genera el informe.", 8)
+                  "el del día en que se genera el informe.", 8, False, pdf.GRIS)
         nombre = extras.nombre_seguro(f"Informe {seccion or 'todos'} {mes}.pdf")
         try:
             ruta = extras.sin_pisar(Path(carpeta) / nombre)

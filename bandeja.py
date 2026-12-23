@@ -7,7 +7,7 @@ import buzones as bz
 import registro
 
 MOSTRAR = "CopiaCorreo-mostrar"
-TITULO = "Copia de correo"
+TITULO = "Thebits Mail Backup"
 
 _nucleo = ctypes.WinDLL("kernel32", use_last_error=True)
 _nucleo.CreateEventW.restype = _nucleo.OpenEventW.restype = ctypes.c_void_p

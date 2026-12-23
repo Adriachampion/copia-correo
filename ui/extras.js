@@ -6,9 +6,11 @@ const dia_ = iso => iso ? new Date(iso.slice(0, 10) + 'T00:00:00').toLocaleDateS
 const activos = () => datos.buzones.filter(b => !b.archivado);
 
 // un texto o una opción; null si se cancela
-function pedirTexto(tituloD, boton, {valor = '', opciones = [], lista = []} = {}) {
+function pedirTexto(tituloD, boton, {valor = '', opciones = [], lista = [], texto = ''} = {}) {
   const d = $('dlg-texto'), campo = $('i-texto'), elige = $('s-texto');
   $('t-texto').textContent = tituloD;
+  $('x-texto').textContent = texto;
+  $('x-texto').hidden = !texto;
   $('si-texto').textContent = boton;
   campo.hidden = !!opciones.length;
   elige.hidden = !opciones.length;
@@ -158,8 +160,8 @@ async function grandes(id) {
 /* ---- El buzón que se va ---- */
 async function archivar(id) {
   const b = datos.buzones.find(x => x.id === id);
-  const meses = await pedirTexto(`${b.correo} ya no se va a usar. ¿Cuánto hay que conservarlo?`, 'Copiar y archivar',
-    {opciones: [['12', '1 año'], ['6', '6 meses'], ['24', '2 años'], ['60', '5 años'], ['0', 'Sin fecha']]});
+  const meses = await pedirTexto('¿Cuánto hay que conservarlo?', 'Copiar y archivar',
+    {texto: `${b.correo} ya no se va a usar.`, opciones: [['12', '1 año'], ['6', '6 meses'], ['24', '2 años'], ['60', '5 años'], ['0', 'Sin fecha']]});
   if (meses === null) return;
   let r = await api.archivar(id, Number(meses));
   if (r.falta_clave) {
@@ -216,7 +218,7 @@ async function migracion() {
     () => `<label class="campo">Servidor de correo nuevo<input type="text" id="servidor" value="${esc(m.servidor)}" placeholder="mail.tuempresa.com" spellcheck="false"></label>
       <p class="quieta">Usa un nombre que ya apunte al servidor nuevo (el que te da el proveedor), no tu dominio de siempre.</p>
       <ul class="filas">${activos().map(b => `<li><label class="check"><input type="checkbox" data-id="${b.id}" ${!m.ids.length || m.ids.includes(b.id) ? 'checked' : ''}><span>${esc(b.correo)}</span></label></li>`).join('')}</ul>
-      <p class="pie">Antes, crea en el servidor nuevo las mismas cuentas.</p><button class="btn naranja ancho" id="seguir">Empezar</button>`,
+      <p class="quieta" style="margin-bottom:14px">Antes, crea en el servidor nuevo las mismas cuentas.</p><button class="btn naranja ancho" id="seguir">Empezar</button>`,
     () => `<p>Copia completa y comprobada de ${plural(los.length, 'buzón', 'buzones')}.</p><button class="btn naranja ancho" id="copiar">Copiar ahora</button><button class="btn claro ancho" data-va="2">Ya está copiado</button>`,
     () => `<p>Sube cada copia a <b>${esc(m.servidor)}</b>. No duplica lo que ya esté.</p>${claves()}<button class="btn naranja ancho" id="subir">Subir</button><button class="btn claro ancho" data-va="3">Ya está subido</button>`,
     () => `<p>Cuenta los correos en <b>${esc(m.servidor)}</b> y los compara con la última copia.</p>
@@ -346,7 +348,7 @@ function enlazaFicha(b) {
     ficha(id, r.error || `${plural(r.borrados, 'correo borrado', 'correos borrados')} de la copia.`, true);
   };
   $('renombrar').onclick = async () => {
-    const n = await pedirTexto(`Un nombre para reconocer ${b.correo}. Déjalo vacío para quitarlo.`, 'Guardar', b.nombre || '');
+    const n = await pedirTexto('Poner nombre', 'Guardar', {valor: b.nombre || '', texto: `Para reconocer ${b.correo}. Déjalo vacío para quitarlo.`});
     if (n === null) return;
     await api.renombrar(id, n);
     ficha(id, '', true);
@@ -360,10 +362,11 @@ function enlazaFicha(b) {
     trabajo();
   };
   if ($('borrar-copia')) $('borrar-copia').onclick = async () => {
-    const escrito = await pedirTexto(`Vas a borrar de este ordenador toda la copia de ${b.correo} (${pesa(b.bytes)}).${b.liberados ? ` ${plural(b.liberados, 'correo que liberaste del servidor solo está', 'correos que liberaste del servidor solo están')} aquí.` : ''} La segunda copia no se toca. No se puede deshacer. Escribe la dirección para confirmar.`, 'Borrar la copia');
-    if (escrito === null) return;
-    const r = await api.borrar_copia(id, escrito);
-    ficha(id, r.error || 'Copia borrada. El buzón ya no se repite.', true);
+    preguntaBorrar('¿Borrar la copia?', `${b.correo}${b.bytes ? ` (${pesa(b.bytes)})` : ''}. Se quita de este ordenador y no se puede deshacer. La segunda copia no se toca.`, 'Mantén pulsado para borrar',
+      {nota: b.liberados ? `${plural(b.liberados, 'correo que liberaste del servidor solo está', 'correos que liberaste del servidor solo están')} aquí.` : ''}, async () => {
+        const r = await api.borrar_copia(id);
+        ficha(id, r.error || 'Copia borrada. El buzón ya no se repite.', true);
+      });
   };
   $('conservar').onchange = async () => {
     const meses = Number($('conservar').value);

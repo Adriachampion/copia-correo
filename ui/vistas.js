@@ -256,8 +256,9 @@ async function buzones(quieto, filtro) {
     <input type="search" class="buscador" id="q" placeholder="Filtrar buzones" aria-label="Filtrar buzones" value="${esc(lista_.texto)}">
     <div class="fichas">${[['', 'Todos'], ['mal', 'Por revisar'], ['lleno', 'Casi llenos']].map(([v, t]) => `<button type="button" data-ver="${v}" aria-pressed="${v === lista_.filtro}">${t}</button>`).join('')}<button type="button" id="nueva-sec">+ Sección</button><button type="button" data-informe="">Informe PDF</button></div>
     ${etiquetasU.length ? `<div class="etiquetas filtro">${etiquetasU.map(n => `<button type="button" class="etiqueta color-${colorDe(n)}" data-etiqueta="${esc(n)}" aria-pressed="${n === lista_.etiqueta}">${esc(n)}</button>`).join('')}</div>` : ''}
+    <div class="seleccion"><label class="check"><input type="checkbox" id="marca-todos"> Seleccionar todos</label><button type="button" class="enlace" id="desmarcar" hidden>Desmarcar</button><span class="quieta">Clic derecho sobre un buzón: más acciones</span></div>
     <ul class="lista" id="filas"></ul>
-    <div class="barra-marcados" id="barra" hidden><b id="cuantos-marcados"></b><button type="button" id="m-copiar">Copiar</button><button type="button" id="m-mover">Mover a…</button><button type="button" id="m-etiquetar">Etiquetar…</button><button type="button" id="m-repetir">Repetir cada semana</button></div>
+    <div class="barra-marcados" id="barra" hidden><b id="cuantos-marcados"></b><button type="button" id="m-copiar">Copiar</button><button type="button" id="m-mover">Mover a…</button><button type="button" id="m-etiquetar">Etiquetar…</button><button type="button" id="m-repetir">Repetir cada semana</button><button type="button" data-varios="quitar">Quitar</button><button type="button" data-varios="borrar">Borrar</button><button type="button" data-varios="todo">Quitar y borrar</button></div>
     <p class="error" id="fallo" role="alert" hidden></p>`, quieto);
   const dibuja = () => {
     const t = lista_.texto.toLowerCase(), filtrando = t || lista_.filtro || lista_.etiqueta;
@@ -279,7 +280,7 @@ async function buzones(quieto, filtro) {
     const grupo = (s, los) => {
       const cerrada = plegadas.has(s) && !filtrando;
       return `<li class="grupo-t" data-sec="${esc(s)}" ${s ? 'draggable="true"' : ''}><button type="button" class="pliegue" data-pliega="${esc(s)}" aria-expanded="${!cerrada}">${cerrada ? '▸' : '▾'} ${esc(s || 'Sin sección')} <small>${los.length}</small></button>
-        ${s ? `<span><button type="button" class="enlace" data-copia-sec="${esc(s)}">Copiar</button><button type="button" class="enlace" data-informe="${esc(s)}">Informe</button><button type="button" class="enlace" data-opciones="${esc(s)}">Editar</button></span>` : '<span></span>'}</li>` + (cerrada ? '' : los.map(fila).join(''));
+        ${s ? `<span><button type="button" class="enlace" data-marca-sec="${esc(s)}">Marcar</button><button type="button" class="enlace" data-copia-sec="${esc(s)}">Copiar</button><button type="button" class="enlace" data-informe="${esc(s)}">Informe</button><button type="button" class="enlace" data-opciones="${esc(s)}">Editar</button></span>` : '<span></span>'}</li>` + (cerrada ? '' : los.map(fila).join(''));
     };
     let html = '';
     if (nombres.length) {
@@ -290,8 +291,16 @@ async function buzones(quieto, filtro) {
     const guardados_ = datos.buzones.filter(b => b.archivado && vale(b));
     if (guardados_.length) html += `<li class="grupo-t"><button type="button" class="pliegue" id="ver-archivo" aria-expanded="${lista_.archivo}">${lista_.archivo ? '▾' : '▸'} Archivados <small>${guardados_.length}</small></button><span></span></li>` + (lista_.archivo ? guardados_.map(fila).join('') : '');
     $('filas').innerHTML = html || '<li><span></span><div>Ningún buzón con ese filtro.</div></li>';
+    marcados();
   };
+  const casillas = () => [...$('filas').querySelectorAll('[data-marca]')];
   const marcados = () => {
+    const vistas = casillas();
+    for (const c of vistas) c.checked = lista_.marcados.has(c.dataset.marca);
+    const n = vistas.filter(c => c.checked).length, todas = $('marca-todos');
+    todas.checked = !!n && n === vistas.length;
+    todas.indeterminate = !!n && n < vistas.length;
+    $('desmarcar').hidden = !lista_.marcados.size;
     $('barra').hidden = !lista_.marcados.size;
     $('cuantos-marcados').textContent = plural(lista_.marcados.size, 'marcado', 'marcados');
   };
@@ -299,11 +308,48 @@ async function buzones(quieto, filtro) {
   for (const x of app.querySelectorAll('.filtro [data-etiqueta]')) x.onclick = () => { lista_.etiqueta = lista_.etiqueta === x.dataset.etiqueta ? '' : x.dataset.etiqueta; buzones(true); };
   app.querySelector('[data-informe=""]').onclick = () => informe('');
   arrastre($('filas'));
+  let ultima = '';
+  $('marca-todos').onchange = () => {
+    for (const c of casillas()) $('marca-todos').checked ? lista_.marcados.add(c.dataset.marca) : lista_.marcados.delete(c.dataset.marca);
+    marcados();
+  };
+  $('desmarcar').onclick = () => { lista_.marcados.clear(); marcados(); };
+  // clic derecho: las mismas acciones de la barra, donde está el ratón
+  $('filas').oncontextmenu = e => {
+    const li = e.target.closest('li.buzon');
+    if (!li) return;
+    e.preventDefault();
+    const id = li.dataset.ficha;
+    if (!lista_.marcados.has(id)) { lista_.marcados.clear(); lista_.marcados.add(id); }
+    marcados();
+    const uno = lista_.marcados.size === 1;
+    const pulsa = sel => () => $('barra').querySelector(sel).click();
+    const r = li.getBoundingClientRect();
+    menu(e.clientX || r.left + 48, e.clientY || r.bottom, [
+      uno && ['Abrir', () => ficha(id)],
+      uno && ['Abrir carpeta', async () => { const x = await api.abrir_carpeta(id); if (x.error) error($('fallo'), x.error); }],
+      ['Copiar ahora', pulsa('#m-copiar')], ['Mover a…', pulsa('#m-mover')], ['Etiquetar…', pulsa('#m-etiquetar')],
+      ['Repetir cada semana', pulsa('#m-repetir')], null,
+      ['Quitar', pulsa('[data-varios=quitar]')], ['Borrar', pulsa('[data-varios=borrar]')], ['Quitar y borrar', pulsa('[data-varios=todo]')], null,
+      ['Seleccionar todos', () => { $('marca-todos').checked = true; $('marca-todos').onchange(); }],
+      ['Desmarcar', () => $('desmarcar').click()],
+    ].filter(x => x !== false));
+  };
   $('filas').onclick = async e => {
     const b = e.target.closest('button');
+    const casilla = e.target.closest('[data-marca]');
+    if (casilla && e.shiftKey && ultima) { // con Mayús se marca todo el tramo
+      const todas = casillas().map(c => c.dataset.marca), i = todas.indexOf(ultima), j = todas.indexOf(casilla.dataset.marca);
+      if (i >= 0) for (const id of todas.slice(Math.min(i, j), Math.max(i, j) + 1)) casilla.checked ? lista_.marcados.add(id) : lista_.marcados.delete(id);
+      marcados();
+    }
+    if (casilla) ultima = casilla.dataset.marca;
     if (!b) return;
     const d = b.dataset;
-    if (d.pliega !== undefined) {
+    if (d.marcaSec) {
+      for (const x of activos().filter(x => x.seccion === d.marcaSec)) lista_.marcados.add(x.id);
+      marcados();
+    } else if (d.pliega !== undefined) {
       const p = new Set(preferencias.plegadas);
       p.has(d.pliega) ? p.delete(d.pliega) : p.add(d.pliega);
       await guardaPreferencias({plegadas: [...p]});
@@ -337,6 +383,22 @@ async function buzones(quieto, filtro) {
     if (id) e.target.checked ? lista_.marcados.add(id) : lista_.marcados.delete(id);
     marcados();
   };
+  for (const x of app.querySelectorAll('[data-varios]')) x.onclick = () => {
+    const ids = [...lista_.marcados], que = x.dataset.varios;
+    const uno = ids.length === 1 && datos.buzones.find(b => b.id === ids[0]);
+    const quien_ = uno ? uno.correo : plural(ids.length, 'buzón', 'buzones');
+    const [titulo_, explica] = {
+      quitar: [`¿Quitar ${quien_}?`, 'Se olvida la contraseña y deja de copiarse. Las copias de este ordenador se quedan.'],
+      borrar: [`¿Borrar las copias de ${quien_}?`, 'Se borran de este ordenador y no se puede deshacer. El buzón se queda en el programa y no se repite.'],
+      todo: [`¿Quitar ${quien_} y borrar sus copias?`, 'Desaparece del programa junto con lo copiado en este ordenador. No se puede deshacer.'],
+    }[que];
+    preguntaBorrar(titulo_, `${explica} No se toca el servidor ni la segunda copia.`, `Mantén pulsado para ${que === 'borrar' ? 'borrar' : 'quitar'}`, {}, async () => {
+      const r = await api.varios(ids, que);
+      lista_.marcados.clear();
+      await buzones(true);
+      if (r.error) error($('fallo'), r.error);
+    });
+  };
   $('m-copiar').onclick = async () => {
     const r = await api.copiar_todos([...lista_.marcados]);
     if (r.error) return error($('fallo'), r.error);
@@ -359,6 +421,30 @@ async function buzones(quieto, filtro) {
   marcados();
   if (quieto) app.scrollTop = arriba; // la lista se llena después de pintar
   refresca(buzones);
+}
+
+// menú flotante; se cierra solo con Esc o al pulsar fuera
+function menu(x, y, opciones) {
+  const m = $('menu-ctx');
+  m.replaceChildren(...opciones.map(o => {
+    if (!o) return document.createElement('hr');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = o[0];
+    b.onclick = () => { m.hidePopover(); o[1](); };
+    return b;
+  }));
+  m.showPopover();
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px';
+  m.querySelector('button').focus();
+  m.onkeydown = e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const todos = [...m.querySelectorAll('button')];
+    todos[(todos.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + todos.length) % todos.length].focus();
+  };
 }
 
 const repetirSemana = b => api.ajustes(b.id, {repetir: 'semana', hora: b.hora, recordar: true});
@@ -479,8 +565,8 @@ async function ficha(id, aviso, quieto) {
     try { await navigator.clipboard.writeText(texto); boton.textContent = 'Copiado'; }
     catch { boton.textContent = 'No se ha podido copiar'; }
   };
-  $('copia-tecnicos').onclick = () => copiaTexto($('copia-tecnicos'), [`Copia de correo ${datos.version}`, `Buzón: ${b.correo}`, ...tecnicos.map(([k, v]) => `${k}: ${v}`)].join('\n'));
-  if ($('detalles')) $('detalles').onclick = () => copiaTexto($('detalles'), [`Copia de correo ${datos.version}`, `Buzón: ${b.correo}`, `Servidor: ${b.servidor}:${b.puerto || 993}`, `Último intento: ${u.fecha || '—'} (${u.estado})`, ...(u.problemas || [])].join('\n'));
+  $('copia-tecnicos').onclick = () => copiaTexto($('copia-tecnicos'), [`Thebits Mail Backup ${datos.version}`, `Buzón: ${b.correo}`, ...tecnicos.map(([k, v]) => `${k}: ${v}`)].join('\n'));
+  if ($('detalles')) $('detalles').onclick = () => copiaTexto($('detalles'), [`Thebits Mail Backup ${datos.version}`, `Buzón: ${b.correo}`, `Servidor: ${b.servidor}:${b.puerto || 993}`, `Último intento: ${u.fecha || '—'} (${u.estado})`, ...(u.problemas || [])].join('\n'));
   if ($('arregla')) $('arregla').onsubmit = async e => {
     e.preventDefault();
     if (!$('nueva').value) return error($('f-arregla'), 'Escribe la contraseña nueva.', 'nueva');

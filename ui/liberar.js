@@ -124,31 +124,15 @@ async function liberarEspacio(id) {
 }
 
 /* Borrar exige insistir: mantener pulsado, o cuatro clics seguidos. Uno solo se deshace. */
-function confirmar(b, plan, filtro, elegidos, entero) {
-  const d = $('dlg-borrar'), boton = $('mantener');
-  $('b-titulo').textContent = entero ? `¿Vaciar el buzón entero de ${plan.correo}?`
-    : `¿Borrar ${plural(elegidos.n, 'correo', 'correos')} de ${plan.correo}?`;
-  $('b-texto').textContent = `${plural(elegidos.n, 'correo', 'correos')}, ${tamano(elegidos.bytes)} en ${plural(elegidos.carpetas, 'carpeta', 'carpetas')}. También desaparecerán del móvil, Outlook y el webmail.`;
-  $('b-pista').textContent = '';
+function insistir(d, boton, pista, hecho) {
+  pista.textContent = '';
   let lleno = 0, pulsado = 0, ultimo = 0, antes = performance.now(), cuadro = 0;
   const pinta = () => boton.style.setProperty('--lleno', Math.min(1, lleno) * 100 + '%');
-  const ahora = async () => {
-    d.close();
-    let r = await api.liberar(b.id, filtro);
-    if (r.falta_clave) {
-      const clave = await preguntar('Contraseña', `Escribe la de ${b.correo}.`, 'Seguir', true);
-      if (!clave) return;
-      r = await api.liberar(b.id, filtro, clave);
-    }
-    if (r.error) { await ficha(b.id); const e = $('e-' + b.id); if (e) error(e, r.error); return; }
-    liberando = null;
-    trabajo();
-  };
   const sube = v => {
     lleno += v;
     ultimo = performance.now();
     pinta();
-    if (lleno >= 1 && d.open) { cancelAnimationFrame(cuadro); ahora(); }
+    if (lleno >= 1 && d.open) { cancelAnimationFrame(cuadro); d.close(); hecho(); }
   };
   const late = t => {
     const paso = (t - antes) / 1000;
@@ -164,7 +148,7 @@ function confirmar(b, plan, filtro, elegidos, entero) {
     const corto = performance.now() - pulsado <= 200;
     pulsado = 0;
     ultimo = performance.now();
-    $('b-pista').textContent = 'Mantenlo pulsado o haz varios clics seguidos.';
+    pista.textContent = 'Mantenlo pulsado o haz varios clics seguidos.';
     if (corto) sube(.3);
   };
   boton.onpointerdown = e => { if (e.button === 0) apretar(); };
@@ -177,8 +161,37 @@ function confirmar(b, plan, filtro, elegidos, entero) {
   d.onclose = () => { cancelAnimationFrame(cuadro); pulsado = 0; };
   pinta();
   d.showModal();
-  $('b-cancelar').focus();
+  d.querySelector('[data-cerrar]').focus();
   cuadro = requestAnimationFrame(late);
+}
+
+// lo que se borra o se quita en este ordenador, con el mismo gesto de insistir
+function preguntaBorrar(titulo, texto, boton, {nota = ''}, hecho) {
+  $('q-titulo').textContent = titulo;
+  $('q-texto').textContent = texto;
+  $('q-boton').textContent = boton;
+  $('q-nota').textContent = nota;
+  $('q-nota').hidden = !nota;
+  insistir($('dlg-copia'), $('q-boton'), $('q-pista'), hecho);
+}
+
+function confirmar(b, plan, filtro, elegidos, entero) {
+  const d = $('dlg-borrar'), boton = $('mantener');
+  $('b-titulo').textContent = entero ? `¿Vaciar el buzón entero de ${plan.correo}?`
+    : `¿Borrar ${plural(elegidos.n, 'correo', 'correos')} de ${plan.correo}?`;
+  $('b-texto').textContent = `${plural(elegidos.n, 'correo', 'correos')}, ${tamano(elegidos.bytes)} en ${plural(elegidos.carpetas, 'carpeta', 'carpetas')}. También desaparecerán del móvil, Outlook y el webmail.`;
+  const ahora = async () => {
+    let r = await api.liberar(b.id, filtro);
+    if (r.falta_clave) {
+      const clave = await preguntar('Contraseña', `Escribe la de ${b.correo}.`, 'Seguir', true);
+      if (!clave) return;
+      r = await api.liberar(b.id, filtro, clave);
+    }
+    if (r.error) { await ficha(b.id); const e = $('e-' + b.id); if (e) error(e, r.error); return; }
+    liberando = null;
+    trabajo();
+  };
+  insistir(d, boton, $('b-pista'), ahora);
 }
 
 async function trabajoLiberar(t0) {

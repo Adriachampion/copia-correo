@@ -157,15 +157,25 @@ class Plazo(Con):
         self.copiar()
         ajeno = self.carpeta / "mis notas.txt"
         ajeno.write_text("no es del programa")
-        self.assertIn("error", self.api.borrar_copia(self.id, "otra@empresa.com"))
-        self.assertEqual(130, self.archivos())
         bz.actualizar(self.id, repetir="semana")
-        self.assertEqual({}, self.api.borrar_copia(self.id, " ANA@empresa.com "))
+        self.assertEqual({}, self.api.borrar_copia(self.id))
         self.assertEqual(0, self.archivos())
         self.assertEqual(["mis notas.txt"], [p.name for p in self.carpeta.iterdir()])
         b = self.buzon()
         self.assertEqual(("no", None, ""), (b["repetir"], b["ultima"], b["ultima_correcta"]))
-        self.assertIn("error", self.api.borrar_copia(self.id, "ana@empresa.com"))
+        self.assertIn("error", self.api.borrar_copia(self.id))
+
+    def test_quitar_borrar_o_las_dos_cosas_con_varios(self):
+        self.copiar()
+        otro = self.anadir("luis@empresa.com")
+        self.assertEqual({"hechos": 1}, self.api.varios([otro, "nadie"], "quitar"))
+        self.assertEqual(130, self.archivos())
+        self.assertIn("error", self.api.varios([self.id], "otra cosa"))
+        self.assertEqual({"hechos": 1}, self.api.varios([self.id], "borrar"))
+        self.assertEqual((0, 1), (self.archivos(), len(bz.cargar())))
+        self.copiar()
+        self.assertEqual({"hechos": 1}, self.api.varios([self.id], "todo"))
+        self.assertEqual((0, []), (self.archivos(), bz.cargar()))
 
     def esperar(self):
         while self.api.estado_trabajo()["activo"]:
@@ -318,6 +328,19 @@ class Orden(Con):
         self.assertIn(b"ana@empresa.com", datos)
         self.assertNotIn(b"luis@empresa.com", datos)
         self.assertIn("error", self.api.informe({"mes": "../x"}))
+
+
+class Dominios(Con):
+    def test_con_varios_dominios_se_agrupan_solos_y_lo_puesto_a_mano_manda(self):
+        seccion = lambda: {b["correo"]: b["seccion"] for b in self.api.inicio()["buzones"]}
+        self.assertEqual({"ana@empresa.com": ""}, seccion())
+        otro = self.anadir("luis@otra.es")
+        self.assertEqual({"ana@empresa.com": "empresa.com", "luis@otra.es": "otra.es"}, seccion())
+        # reordenar no fija la automática; sacar uno de su sección sí se respeta
+        self.api.ordenar({"secciones": ["empresa.com", "otra.es"], "buzones": [
+            {"id": self.id, "seccion": "empresa.com"}, {"id": otro, "seccion": ""}]})
+        self.assertNotIn("seccion", bz.buscar(self.id))
+        self.assertEqual({"ana@empresa.com": "empresa.com", "luis@otra.es": ""}, seccion())
 
 
 class Hosting(Con):

@@ -15,7 +15,7 @@ from registro import VERSION
 
 AQUI = Path(__file__).parent
 
-LEEME = """Copia de correo {version}
+LEEME = """Thebits Mail Backup {version}
 
 Instalar
 1. Haz doble clic en {setup}.
@@ -39,7 +39,7 @@ Descomprime CopiaCorreo-portable-{version}.zip donde quieras (también un disco 
 y abre CopiaCorreo.exe.
 
 Desinstalar
-Ajustes de Windows > Aplicaciones > Copia de correo. Las copias no se borran.
+Ajustes de Windows > Aplicaciones > Thebits Mail Backup. Las copias no se borran.
 
 Comprobación del instalador (SHA-256)
 {huella}
@@ -76,8 +76,8 @@ def icono(ruta):
 def datos_de_version(ruta):
     """Lo que Windows enseña en las propiedades del .exe."""
     numeros = tuple(map(int, VERSION.split("."))) + (0,)
-    textos = {"CompanyName": "Thebits", "FileDescription": "Copia de correo",
-              "FileVersion": VERSION, "ProductName": "Copia de correo",
+    textos = {"CompanyName": "Thebits", "FileDescription": "Thebits Mail Backup",
+              "FileVersion": VERSION, "ProductName": "Thebits Mail Backup",
               "ProductVersion": VERSION, "OriginalFilename": "CopiaCorreo.exe",
               "LegalCopyright": "Thebits"}
     filas = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in textos.items())

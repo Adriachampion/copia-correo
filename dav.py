@@ -209,7 +209,7 @@ def _juntar(tipo, contenidos):
                 zonas[zona.group(1).strip() if zona else bloque] = bloque
             else:
                 resto.append(bloque)
-    return (b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Thebits//Copia de correo//ES\r\n"
+    return (b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Thebits//Thebits Mail Backup//ES\r\n"
             + b"".join(b + b"\r\n" for b in [*zonas.values(), *resto]) + b"END:VCALENDAR\r\n")
 
 

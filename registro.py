@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 import buzones as bz
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 log = logging.getLogger("copiacorreo")
 log.addHandler(logging.NullHandler())
 
@@ -36,7 +36,7 @@ def activar(modo):
     salida.setFormatter(SinCorreos("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(salida)
     log.setLevel(logging.INFO)
-    log.info("Copia de correo %s, %s, modo %s", VERSION, platform.platform(), modo)
+    log.info("Thebits Mail Backup %s, %s, modo %s", VERSION, platform.platform(), modo)
     sys.excepthook = lambda *e: log.error("fallo no controlado", exc_info=e)
     threading.excepthook = lambda a: log.error(
         "fallo en segundo plano", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))

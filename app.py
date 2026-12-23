@@ -1,4 +1,4 @@
-"""Copia de correo: ventana, copia programada (--copia ID) y revisión (--revisar)."""
+"""Thebits Mail Backup: ventana, copia programada (--copia ID) y revisión (--revisar)."""
 import ctypes
 import os
 import subprocess
@@ -16,7 +16,7 @@ import buzones as bz
 import registro
 import tareas
 
-TITULO = "Copia de correo"
+TITULO = "Thebits Mail Backup"
 
 
 def recurso(ruta):
@@ -75,7 +75,7 @@ def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia,
         return 0
     detalle = " ".join(resultado["problemas"][:3])
     avisar(f"La copia de {buzon['correo']} no se ha podido completar.\n\n{detalle}\n\n"
-           "Abre «Copia de correo» para terminarla.")
+           "Abre «Thebits Mail Backup» para terminarla.")
     return 1
 
 
@@ -83,7 +83,7 @@ def revisar(avisar=avisar_aparte):
     atrasados = [b["correo"] for b in bz.cargar() if bz.atrasado(b)]
     if atrasados:
         avisar("Hace demasiado que no se copia:\n\n" + "\n".join(atrasados)
-               + "\n\nAbre «Copia de correo» y pulsa «Copiar ahora».")
+               + "\n\nAbre «Thebits Mail Backup» y pulsa «Copiar ahora».")
     return 0
 
 
@@ -112,7 +112,7 @@ def ya_abierta(traer=True):
         return False
     if not traer or bandeja.pedir_mostrar():  # puede estar escondida junto al reloj
         return True
-    otra = ctypes.windll.user32.FindWindowW(None, TITULO)  # una versión anterior
+    otra = ctypes.windll.user32.FindWindowW(None, "Copia de correo")  # una versión anterior al cambio de nombre
     if otra:
         ctypes.windll.user32.ShowWindow(otra, 9)  # restaurar si está minimizada
         ctypes.windll.user32.SetForegroundWindow(otra)

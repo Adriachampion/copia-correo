@@ -433,7 +433,9 @@ class Api(extras_api.Extras):
     # --- consultas -----------------------------------------------------------
     def inicio(self):
         lista, actividad = [], []
-        for b in bz.cargar():
+        todos = bz.cargar()
+        seccion = extras_api.secciones_de(todos)
+        for b in todos:
             try:
                 falta = (bool(b.get("ultima_correcta"))
                          and not (bz.carpeta_de(b) / "resumen.json").is_file())
@@ -443,7 +445,7 @@ class Api(extras_api.Extras):
             actividad += [{**s, "id": b["id"], "correo": b["correo"]} for s in sucesos[:20]]
             buena = b.get("ultima") if (b.get("ultima") or {}).get("estado") == "bien" else {}
             lista.append({**b, "atrasado": bz.atrasado(b),
-                          "seccion": extras_api.seccion_de(b),
+                          "seccion": seccion[b["id"]],
                           "etiquetas": extras_api.etiquetas_de(b),
                           "carpeta": str(bz.carpeta_de(b)),
                           "tiene_clave": bool(clave_guardada(b, self._claves)),
@@ -742,6 +744,27 @@ class Api(extras_api.Extras):
         except bz.Ocupado:
             return {"error": OCUPADO}
         return {}
+
+    def varios(self, ids, que):
+        """Sobre varios buzones: «quitar» del programa (las copias se quedan), «borrar»
+        sus copias (el buzón se queda) o «todo». Si borrar falla, ese no se quita."""
+        if que not in ("quitar", "borrar", "todo"):
+            return {"hechos": 0, "error": "No sabemos qué hacer con esos buzones."}
+        hechos, fallos = 0, []
+        for ident in ids:
+            buzon = bz.buscar(str(ident))
+            if not buzon:
+                continue
+            r = {}
+            if que != "quitar" and (bz.carpeta_de(buzon) / "resumen.json").is_file():
+                r = self.borrar_copia(buzon["id"])
+            if que != "borrar" and not r.get("error"):
+                r = self.quitar(buzon["id"])
+            if r.get("error"):
+                fallos.append(f"{buzon['correo']}: {r['error']}")
+            else:
+                hechos += 1
+        return {"hechos": hechos, **({"error": " ".join(fallos)} if fallos else {})}
 
     # --- copiar y restaurar --------------------------------------------------
     def _lanzar(self, datos, funcion):
@@ -1366,7 +1389,7 @@ class Api(extras_api.Extras):
         if not texto:
             return {"error": "Escribe algo antes de enviarlo."}
         webbrowser.open(f"mailto:{AYUDA}?subject="
-                        + urllib.parse.quote(f"Opinión sobre Copia de correo {VERSION}")
+                        + urllib.parse.quote(f"Opinión sobre Thebits Mail Backup {VERSION}")
                         + "&body=" + urllib.parse.quote(texto))
         return {}
 
