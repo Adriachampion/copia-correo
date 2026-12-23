@@ -25,6 +25,13 @@ class Manejador(socketserver.StreamRequestHandler):
     def responder(self, texto):
         self.wfile.write(texto.encode() + b"\r\n")
 
+    def estado(self, nombre):
+        todos = self.server.carpetas[nombre]
+        marcas = hashlib.sha1(repr([m and (hash(m[0]), m[1]) for m in todos]).encode()).hexdigest()
+        return (f'* STATUS "{nombre}" (MESSAGES {sum(m is not None for m in todos)} UIDNEXT '
+                f'{len(todos) + 1} UIDVALIDITY {self.server.validez} '
+                f'HIGHESTMODSEQ {int(marcas[:12], 16)})')
+
     def handle(self):
         carpetas = self.server.carpetas
         actual = None
@@ -38,7 +45,14 @@ class Manejador(socketserver.StreamRequestHandler):
             orden = orden.upper()
             if orden == "CAPABILITY":
                 self.responder("* CAPABILITY IMAP4rev1"
-                               + (" X-GM-EXT-1" if self.server.gmail else ""))
+                               + (" UIDPLUS" if self.server.uidplus else "")
+                               + (" X-GM-EXT-1" if self.server.gmail else "")
+                               + (" CONDSTORE" if self.server.condstore else "")
+                               + (" LIST-STATUS" if self.server.lista_estados else ""))
+            elif orden == "LIST" and "RETURN" in resto:
+                for nombre in carpetas:
+                    self.responder(f'* LIST () "{self.server.separador}" "{nombre}"')
+                    self.responder(self.estado(nombre))
             elif orden == "LIST":
                 for nombre in carpetas:
                     marcas = self.server.marcas.get(nombre, "\\HasNoChildren")
@@ -49,8 +63,15 @@ class Manejador(socketserver.StreamRequestHandler):
                     self.responder(f"{etiqueta} NO no existe")
                     continue
                 self.server.ordenes.append(orden)
-                self.responder(f"* {len(carpetas[actual])} EXISTS")
+                self.responder(f"* {sum(m is not None for m in carpetas[actual])} EXISTS")
                 self.responder(f"* OK [UIDVALIDITY {self.server.validez}] ok")
+            elif orden == "STATUS":
+                nombre = resto[:resto.rindex("(")].strip().strip('"')
+                if nombre not in carpetas:
+                    self.responder(f"{etiqueta} NO no existe")
+                    continue
+                self.server.ordenes_estado += 1
+                self.responder(self.estado(nombre))
             elif orden == "CREATE":
                 carpetas.setdefault(resto.strip('"'), [])
             elif orden == "APPEND":
@@ -78,13 +99,33 @@ class Manejador(socketserver.StreamRequestHandler):
                     self.responder(f"{etiqueta} NO ocupado")
                     continue
                 if sub.upper() == "SEARCH":
-                    self.responder("* SEARCH " + " ".join(map(str, range(1, len(mensajes) + 1))))
+                    self.responder("* SEARCH " + " ".join(
+                        str(n) for n, m in enumerate(mensajes, 1) if m is not None))
+                elif sub.upper() == "STORE":
+                    uids, signo, _ = args.split(" ", 2)
+                    self.server.ordenes.append("STORE" + signo[0])
+                    for uid in map(int, uids.split(",")):
+                        cuerpo, flags, fecha = mensajes[uid - 1]
+                        marcas = [x for x in flags.split() if x != "\\Deleted"]
+                        if signo.startswith("+"):
+                            marcas.append("\\Deleted")
+                        mensajes[uid - 1] = (cuerpo, " ".join(marcas), fecha)
+                elif sub.upper() == "EXPUNGE":
+                    self.server.ordenes.append("EXPUNGE")
+                    if self.server.rechaza_expunge:
+                        self.responder(f"{etiqueta} NO no se puede")
+                        continue
+                    for uid in map(int, args.split(",")):
+                        if mensajes[uid - 1] and "\\Deleted" in mensajes[uid - 1][1]:
+                            mensajes[uid - 1] = None  # los UID de los demás no cambian
                 else:
                     uids, que = args.split(" ", 1)
                     if "BODY.PEEK[])" in que and str(self.server.veneno) in uids.split(","):
                         self.responder(f"{etiqueta} NO no se puede leer")
                         continue
                     for uid in map(int, uids.split(",")):
+                        if mensajes[uid - 1] is None:
+                            continue
                         cuerpo, flags, fecha = mensajes[uid - 1]
                         if "BODY.PEEK" in que:
                             if "HEADER" in que:
@@ -121,6 +162,10 @@ class Servidor(socketserver.ThreadingTCPServer):
         self.separador = "."
         self.validez = 7
         self.gmail = False
+        self.condstore = self.lista_estados = False
+        self.ordenes_estado = 0
+        self.uidplus = True
+        self.rechaza_expunge = False
         self.veneno = None
         self.rechaza_search = self.rechaza_marcas = False
         self.rechaza_cuerpo = None
@@ -172,6 +217,53 @@ class Pruebas(unittest.TestCase):
         del self.origen.carpetas["INBOX"][1]
         self.copiar()
         self.assertEqual(3, len(list(self.tmp.rglob("*.eml"))))
+
+    def repetir(self):
+        """Copia otra vez y da (carpetas abiertas, resumen)."""
+        del self.origen.ordenes[:]
+        resumen = self.copiar()
+        return len(self.origen.ordenes), resumen
+
+    def test_lo_que_no_ha_cambiado_no_se_vuelve_a_recorrer(self):
+        self.origen.condstore = True
+        self.copiar()
+        abiertas, resumen = self.repetir()
+        self.assertEqual(0, abiertas)
+        self.assertTrue(resumen["completo"])
+        self.assertEqual([2, 1, 0], [f["copiados"] for f in resumen["carpetas"]])
+
+    def test_cualquier_novedad_vuelve_a_abrir_su_carpeta(self):
+        self.origen.condstore = True
+        self.copiar()
+        entrada = self.origen.carpetas["INBOX"]
+        entrada[0] = (entrada[0][0], "\\Seen \\Answered", entrada[0][2])  # solo una marca
+        self.assertEqual(1, self.repetir()[0])
+        marcas = next(self.tmp.rglob("INBOX_*/marcas.json")).read_text(encoding="utf-8")
+        self.assertIn("Answered", marcas)
+        entrada.append((correo(9), "", FECHA))
+        abiertas, resumen = self.repetir()
+        self.assertEqual((2, 1), (abiertas, resumen["carpetas"][0]["nuevos"]))  # la sesión y la de bajar
+        del entrada[0]
+        self.assertEqual(1, self.repetir()[0])
+        self.assertEqual(0, self.repetir()[0])
+
+    def test_un_archivo_danado_se_recupera_aunque_el_servidor_siga_igual(self):
+        self.origen.condstore = True
+        self.copiar()
+        next(self.tmp.rglob("INBOX_*/7-1.eml")).write_bytes(b"cortado")
+        abiertas, resumen = self.repetir()
+        self.assertEqual((2, 1), (abiertas, resumen["carpetas"][0]["nuevos"]))  # la sesión y la de bajar
+        self.assertEqual([], cc.verificar(self.tmp)[2])
+
+    def test_con_list_status_no_se_pregunta_carpeta_por_carpeta(self):
+        self.origen.condstore = self.origen.lista_estados = True
+        self.copiar()
+        abiertas, resumen = self.repetir()
+        self.assertEqual((0, 0, True), (abiertas, self.origen.ordenes_estado, resumen["completo"]))
+
+    def test_sin_condstore_se_recorre_todo(self):
+        self.copiar()
+        self.assertEqual(3, self.repetir()[0])
 
     def test_restaurar_crea_carpetas_y_no_duplica(self):
         self.copiar()

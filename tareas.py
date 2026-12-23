@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import winreg
 from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -11,6 +12,7 @@ import buzones as bz
 from buzones import SIN_VENTANA
 
 CARPETA = "CopiaCorreo"
+ARRANQUE = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 CALENDARIO = {
     "dia": "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>",
@@ -100,6 +102,20 @@ def programar(ident, repetir, hora):
     except (OSError, RuntimeError):
         borrar(ident)  # no dejar media programación
         raise
+
+
+def poner_arranque(activo):
+    """Abrir la ventana, minimizada, al iniciar sesión en Windows."""
+    programa, previos = programa_instalado()
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, ARRANQUE) as clave:
+        if activo:
+            winreg.SetValueEx(clave, CARPETA, 0, winreg.REG_SZ,
+                              f'"{programa}" {previos}--minimizado')
+        else:
+            try:
+                winreg.DeleteValue(clave, CARPETA)
+            except FileNotFoundError:
+                pass
 
 
 def borrar_todas(identificadores):

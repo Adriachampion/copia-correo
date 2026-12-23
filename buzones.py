@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 import winreg
@@ -25,9 +26,18 @@ SERVIDOR = re.compile(r"^[A-Za-z0-9.-]+$")
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def portable():
+    """La carpeta del programa si es la versión portable; None si está instalado."""
+    if not getattr(sys, "frozen", False):
+        return None
+    carpeta = Path(sys.executable).parent
+    return carpeta if (carpeta / "portable.txt").exists() else None
+
+
 def carpeta_datos():
+    propia = portable()
     return Path(os.environ.get("COPIA_CORREO_DATOS")
-                or Path(os.environ["APPDATA"]) / "CopiaCorreo")
+                or (propia / "datos" if propia else Path(os.environ["APPDATA"]) / "CopiaCorreo"))
 
 
 def documentos():
@@ -49,6 +59,8 @@ def en_la_nube(ruta):
 
 def destino_por_defecto():
     """En Documentos, salvo que Windows lo suba a la nube: el correo no debe salir solo."""
+    if portable():
+        return str(portable() / "Copias de correo")
     base = documentos()
     return str((Path.home() if en_la_nube(base) else base) / "Copias de correo")
 
@@ -112,12 +124,20 @@ def actualizar(ident, **cambios):
         guardar(buzones)
 
 
+def misma_cuenta(buzon, correo, servidor):
+    """Una cuenta es dirección más servidor: la misma dirección puede estar en dos."""
+    return buzon["correo"] == correo and buzon["servidor"].lower() == servidor.lower()
+
+
 def anadir(buzon):
-    """False si ese correo ya estaba: dos altas a la vez no lo duplican."""
+    """False si esa cuenta ya estaba: dos altas a la vez no la duplican."""
     with cambiando():
         actuales = cargar()
-        if any(b["correo"] == buzon["correo"] for b in actuales):
+        if any(misma_cuenta(b, buzon["correo"], buzon["servidor"]) for b in actuales):
             return False
+        ocupadas = {os.path.normcase(str(carpeta_de(b))) for b in actuales}
+        if os.path.normcase(str(carpeta_de(buzon))) in ocupadas:  # nunca dos en la misma carpeta
+            buzon["carpeta"] = f"{buzon['correo']} ({buzon['servidor']})"
         guardar(actuales + [buzon])
         return True
 
@@ -127,12 +147,47 @@ def eliminar(ident):
         guardar([b for b in cargar() if b["id"] != ident])
 
 
+PREFERENCIAS = {"menu": "iconos", "tema": "sistema", "destino": "", "arranque": False, "ocultos": [],
+                "secciones": [], "plegadas": [], "colores": {}, "segunda": "", "limite": 0,
+                "franja_desde": "", "franja_hasta": "", "bandeja": False, "migracion": {}}
+
+
+def preferencias():
+    try:
+        guardadas = json.loads((carpeta_datos() / "preferencias.json").read_text(encoding="utf-8"))
+        return {k: guardadas[k] if type(guardadas.get(k)) is type(v) else v
+                for k, v in PREFERENCIAS.items()}
+    except (OSError, ValueError, AttributeError):
+        return dict(PREFERENCIAS)
+
+
+def preferir(**cambios):
+    with cambiando():
+        cc.escribir_json(carpeta_datos() / "preferencias.json", {**preferencias(), **cambios})
+
+
 def nuevo_id():
     return uuid.uuid4().hex[:12]
 
 
 def carpeta_de(buzon):
-    return Path(buzon["destino"]) / buzon["correo"]
+    return Path(en_su_unidad(buzon["destino"])) / (buzon.get("carpeta") or buzon["correo"])
+
+
+def correo_de_carpeta(ruta):
+    """La dirección de una carpeta de copia, sin el servidor que la distingue."""
+    hallado = re.fullmatch(r"(\S+@\S+) \([A-Za-z0-9.-]+\)", ruta.name)
+    return hallado[1] if hallado else ruta.name
+
+
+def en_su_unidad(destino):
+    """Un disco USB cambia de letra de un ordenador a otro."""
+    propia = portable()
+    if propia and not os.path.isdir(destino):
+        movido = propia.drive + os.path.splitdrive(destino)[1]
+        if os.path.isdir(movido):
+            return movido
+    return destino
 
 
 def sistema(programa):

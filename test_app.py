@@ -206,10 +206,12 @@ class Aplicacion(unittest.TestCase):
         self.api.copiar(ident)
         self.esperar()
         with mock.patch("tareas.borrar_todas") as tareas_, \
+                mock.patch("tareas.poner_arranque") as arranque, \
                 mock.patch("almacen.borrar") as claves:
             self.assertEqual(0, app.main(["--desinstalar", "--credenciales"]))
         self.assertEqual([ident], tareas_.call_args[0][0])
         claves.assert_called_once()
+        arranque.assert_called_once_with(False)
         self.assertTrue(list((self.tmp / "copias").rglob("*.eml")))
 
     def test_programar_a_medias_no_deja_la_tarea(self):

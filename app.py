@@ -5,11 +5,13 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from urllib.parse import urlsplit
 import winreg
 from pathlib import Path
 
 import almacen
 import app_api
+import bandeja
 import buzones as bz
 import registro
 import tareas
@@ -48,9 +50,10 @@ def hay_webview2():
     return False
 
 
-def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia):
+def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia,
+                     limpiar=app_api.limpiar):
     buzon = bz.buscar(ident)
-    if not buzon:
+    if not buzon or buzon.get("archivado"):
         return 0
     try:
         clave = app_api.clave_guardada(buzon, {})
@@ -66,6 +69,9 @@ def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia):
         registro.log.exception("copia programada")
         resultado = {"estado": "fallo", "problemas": [str(error)]}
     if resultado["estado"] == "bien":
+        problema = limpiar(ident, app_api.clave_guardada(buzon, {}))
+        if problema:
+            avisar(f"La copia de {buzon['correo']} está bien.\n\n{problema}")
         return 0
     detalle = " ".join(resultado["problemas"][:3])
     avisar(f"La copia de {buzon['correo']} no se ha podido completar.\n\n{detalle}\n\n"
@@ -88,27 +94,44 @@ def desinstalar(credenciales):
     except OSError:
         lista = []
     tareas.borrar_todas([b["id"] for b in lista])
+    try:
+        tareas.poner_arranque(False)
+    except OSError:
+        pass
     if credenciales:
         for b in lista:
             almacen.borrar(b["servidor"], b["usuario"])
     return 0
 
 
-def ya_abierta():
+def ya_abierta(traer=True):
     """Una sola ventana: si ya hay otra, se trae al frente."""
     nucleo = ctypes.WinDLL("kernel32", use_last_error=True)
     nucleo.CreateMutexW(None, False, "CopiaCorreo-ventana")  # dura lo que el proceso
     if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
         return False
-    otra = ctypes.windll.user32.FindWindowW(None, TITULO)
+    if not traer or bandeja.pedir_mostrar():  # puede estar escondida junto al reloj
+        return True
+    otra = ctypes.windll.user32.FindWindowW(None, TITULO)  # una versión anterior
     if otra:
         ctypes.windll.user32.ShowWindow(otra, 9)  # restaurar si está minimizada
         ctypes.windll.user32.SetForegroundWindow(otra)
     return True
 
 
-def ventana():
-    if ya_abierta():
+def solo_la_interfaz(ventana):
+    """La ventana no sale de sus propias pantallas, pase lo que pase dentro."""
+    propia = urlsplit(ventana.real_url)[:2]
+
+    def al_navegar(_, args):
+        if urlsplit(str(args.Uri))[:2] != propia:
+            args.Cancel = True
+
+    ventana.native.webview.NavigationStarting += al_navegar
+
+
+def ventana(minimizada=False):
+    if ya_abierta(traer=not minimizada):
         return 0
     import webview
 
@@ -122,19 +145,51 @@ def ventana():
         return 1
     api = app_api.Api()
     threading.Thread(target=api._reprogramar, daemon=True).start()
+    escondida = minimizada and bz.preferencias()["bandeja"]  # al encender, solo el icono
     api._ventana = webview.create_window(
-        TITULO, recurso("ui/index.html"), js_api=api,
-        width=940, height=720, min_size=(420, 560), background_color="#F8F8F8")
+        TITULO, recurso("ui/index.html"),
+        width=940, height=720, min_size=(420, 560), background_color="#F8F8F8",
+        minimized=minimizada and not escondida, hidden=escondida)
+    api._ventana.expose(*app_api.publicos(api))
+    icono = None
+
+    def preparar():
+        nonlocal icono
+        solo_la_interfaz(api._ventana)
+        try:
+            icono = bandeja.Icono(api._ventana, api)
+            bandeja.escuchar(icono.abrir)
+        except Exception:
+            registro.log.exception("no se ha podido poner el icono")
+            if escondida:
+                api._ventana.show()
+
+    api._ventana.events.before_show += preparar
 
     def al_cerrar():
+        if icono and icono.activo():
+            api._ventana.hide()  # sigue junto al reloj; «Salir» está en el icono
+            return False
         if not api.estado_trabajo().get("activo"):
             return True
+        if api.estado_trabajo()["tipo"] == "liberar":
+            if icono:
+                icono.saliendo = False
+            # cortar un borrado a medias dejaría correos marcados: parar y esperar
+            if api._ventana.create_confirmation_dialog(
+                    TITULO, "Se está liberando espacio. ¿Pararlo? Podrás cerrar en unos segundos."):
+                api.cancelar()
+            return False
         que = {"copia": "una copia", "restauracion": "una restauración",
-               "comprobacion": "una comprobación", "todos": "una copia"}[api.estado_trabajo()["tipo"]]
+               "restaurar_varias": "una restauración", "comprobacion": "una comprobación",
+               "todos": "una copia", "archivo": "una copia final",
+               "segunda": "una segunda copia", "comparar": "una comparación"}.get(api.estado_trabajo()["tipo"], "un trabajo")
         if api._ventana.create_confirmation_dialog(
                 TITULO, f"Hay {que} en marcha. ¿Cerrar y dejarla a medias?"):
             api.cancelar()
             return True
+        if icono:
+            icono.saliendo = False
         return False
 
     api._ventana.events.closing += al_cerrar
@@ -153,7 +208,7 @@ def main(argv):
         return 0
     if argv == ["--revisar"]:
         return revisar()
-    return ventana()
+    return ventana(minimizada=argv == ["--minimizado"])
 
 
 if __name__ == "__main__":

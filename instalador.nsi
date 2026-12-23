@@ -39,7 +39,7 @@ VIAddVersionKey /LANG=1034 "LegalCopyright" "Thebits"
     ClearErrors
     FileOpen $0 "$INSTDIR\CopiaCorreo.exe" a
     IfErrors 0 cerrar
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NOMBRE} está abierta o haciendo una copia. Ciérrala y pulsa Reintentar." /SD IDCANCEL IDRETRY reintentar
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NOMBRE} está abierta o haciendo una copia. Ciérrala (si tiene un icono junto al reloj, botón derecho > Salir) y pulsa Reintentar." /SD IDCANCEL IDRETRY reintentar
     Abort
   cerrar:
     FileClose $0

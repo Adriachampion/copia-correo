@@ -1,5 +1,6 @@
-"""Buscar dentro de una copia. Solo lee los .eml: no guarda ningún índice en disco
-y nunca enseña el HTML de un correo, solo su texto."""
+"""Buscar dentro de una copia. Las cabeceras las anota la copia en el índice; las
+de copias antiguas se leen del .eml una vez y quedan en cabeceras.json (se puede
+borrar). Nunca enseña el HTML de un correo, solo su texto."""
 import email
 import email.policy
 import html
@@ -11,12 +12,45 @@ from datetime import datetime
 
 import copia_correo as cc
 
-_CABECERAS = {}  # ruta -> (mtime, datos); solo mientras la app está abierta
+MAX_HTML = 500_000  # de ahí solo se enseñan 20.000 letras
+_NOMBRE = re.compile(r"(/?)([a-zA-Z!?][a-zA-Z0-9]{0,20})")
+_CABECERAS = {}  # (carpeta, clave) -> (sha256, datos); solo mientras la app está abierta
 
 
 def _plano(texto):
     sin = unicodedata.normalize("NFKD", texto.casefold())
     return "".join(c for c in sin if not unicodedata.combining(c))
+
+
+_OCULTO = ("style", "script", "head", "title")
+_SALTO = ("p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _texto_de_html(codigo):
+    """El texto de un correo HTML, recorriéndolo una sola vez. Ni expresiones
+    regulares ni HTMLParser: con ambos, un correo preparado colgaba la app."""
+    codigo = codigo[:MAX_HTML]
+    primero, *comentados = codigo.split("<!--")
+    codigo = primero + "".join(c.partition("-->")[2] for c in comentados)
+    primero, *trozos = codigo.split("<")
+    salida, oculto = [primero], 0
+    for trozo in trozos:
+        etiqueta, cierra, resto = trozo.partition(">")
+        nombre = _NOMBRE.match(etiqueta)
+        if not cierra or not nombre:  # un «<» que es texto
+            if not oculto:
+                salida.append("<" + trozo)
+            continue
+        final, nombre = nombre.group(1), nombre.group(2).lower()
+        if nombre == "body":
+            oculto = 0
+        elif nombre in _OCULTO:
+            oculto = max(0, oculto - 1) if final else oculto + 1
+        elif nombre == "br" or (final and nombre in _SALTO):
+            salida.append("\n")
+        if not oculto:
+            salida.append(resto)
+    return html.unescape("".join(salida))
 
 
 def _campo(mensaje, nombre):
@@ -27,18 +61,8 @@ def _campo(mensaje, nombre):
 
 
 def _cabecera(ruta):
-    mtime = ruta.stat().st_mtime_ns
-    visto = _CABECERAS.get(str(ruta))
-    if visto and visto[0] == mtime:
-        return visto[1]
     with ruta.open("rb") as archivo:
-        crudo = re.split(rb"\r?\n\r?\n", archivo.read(128 * 1024), maxsplit=1)[0]
-    m = email.message_from_bytes(crudo + b"\r\n\r\n", policy=email.policy.default)
-    datos = {"de": _campo(m, "From"), "para": _campo(m, "To"), "copia": _campo(m, "Cc"),
-             "asunto": _campo(m, "Subject")}
-    datos["_texto"] = _plano(" ".join(datos.values()))
-    _CABECERAS[str(ruta)] = (mtime, datos)
-    return datos
+        return cc.cabeceras(archivo.read(128 * 1024))
 
 
 def _o_nada(ruta):
@@ -48,7 +72,50 @@ def _o_nada(ruta):
         return None
 
 
-def _nombre(meta):
+def _con_texto(datos):
+    return {**datos, "_texto": _plano(" ".join(str(v) for v in datos.values()))}
+
+
+def _de_la_carpeta(carpeta, mirar, hilos):
+    """Cabeceras de cada (clave, ficha, borrado): del índice, de la memoria o del .eml."""
+    ruta = carpeta / "cabeceras.json"
+    try:
+        guardadas = json.loads(ruta.read_text(encoding="utf-8"))
+        assert isinstance(guardadas, dict)
+    except (OSError, ValueError, AssertionError):
+        guardadas = {}
+    listas, faltan = {}, []
+    for clave, ficha, _ in mirar:
+        huella = str(ficha.get("sha256"))
+        visto = _CABECERAS.get((str(carpeta), clave))
+        if visto and visto[0] == huella:
+            listas[clave] = visto[1]
+        elif isinstance(ficha.get("cab"), dict):
+            listas[clave] = _con_texto(ficha["cab"])
+        elif isinstance(guardadas.get(clave), dict) and guardadas[clave].get("sha256") == huella:
+            listas[clave] = _con_texto(guardadas[clave]["cab"])
+        else:
+            faltan.append((clave, huella))
+            continue
+        _CABECERAS[(str(carpeta), clave)] = (huella, listas[clave])
+    leidas = hilos.map(_o_nada, [carpeta / f"{clave}.eml" for clave, _ in faltan])
+    nuevas = False
+    for (clave, huella), datos in zip(faltan, leidas):
+        if datos is None:
+            continue
+        guardadas[clave] = {"sha256": huella, "cab": datos}
+        listas[clave] = _con_texto(datos)
+        _CABECERAS[(str(carpeta), clave)] = (huella, listas[clave])
+        nuevas = True
+    if nuevas:
+        try:
+            cc.escribir_json(ruta, guardadas)
+        except (OSError, cc.ErrorDisco):
+            pass  # disco de solo lectura o lleno: se busca igual
+    return [listas.get(clave) for clave, _, _ in mirar]
+
+
+def nombre_de_carpeta(meta):
     try:
         nombre = cc.utf7_imap(json.loads(meta.read_text(encoding="utf-8"))["nombre_imap"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -71,7 +138,7 @@ def _buscar(origen, texto, carpeta, borrados, limite, hilos):
     palabras = _plano(texto).split()
     hallados, carpetas = [], []
     for meta in sorted(origen.glob("*/carpeta.json")):
-        directorio, nombre = meta.parent.name, _nombre(meta)
+        directorio, nombre = meta.parent.name, nombre_de_carpeta(meta)
         indice = cc.leer_indice(meta.parent)
         carpetas.append({"id": directorio, "nombre": nombre, "n": len(indice)})
         if carpeta and carpeta != directorio:
@@ -80,13 +147,15 @@ def _buscar(origen, texto, carpeta, borrados, limite, hilos):
             presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             presentes = None
+        siguen = {f.get("sha256") for k, f in indice.items() if k in (presentes or ())} - {None}
         mirar = [(clave, ficha, presentes is not None and clave not in presentes)
-                 for clave, ficha in indice.items()]
+                 for clave, ficha in indice.items()
+                 if presentes is None or clave in presentes or ficha.get("sha256") not in siguen]
         if borrados:
             mirar = [m for m in mirar if m[2]]
-        cabeceras = hilos.map(_o_nada, [meta.parent / f"{m[0]}.eml" for m in mirar])
+        cabeceras = _de_la_carpeta(meta.parent, mirar, hilos)
         for (clave, ficha, borrado), datos in zip(mirar, cabeceras):
-            if datos and all(p in datos["_texto"] for p in palabras):
+            if datos and (meta.parent / f"{clave}.eml").is_file() and all(p in datos["_texto"] for p in palabras):
                 hallados.append((_cuando(ficha), directorio, nombre, clave, borrado, datos))
     hallados.sort(key=lambda h: h[0], reverse=True)
     return {"total": len(hallados), "carpetas": carpetas, "correos": [
@@ -110,19 +179,19 @@ def leer(origen, carpeta, clave):
     ruta = archivo(origen, carpeta, clave)
     if not ruta:
         return None
-    m = email.message_from_bytes(ruta.read_bytes(), policy=email.policy.default)
+    crudo = ruta.read_bytes()
     texto, adjuntos = "", []
     try:
+        m = email.message_from_bytes(crudo, policy=email.policy.default)
         cuerpo = m.get_body(preferencelist=("plain", "html"))
         if cuerpo is not None:
             texto = cuerpo.get_content()
             if cuerpo.get_content_subtype() == "html":
-                texto = re.sub(r"(?is)<(style|script|head)\b.*?</\1>", "", texto)
-                texto = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", texto)
-                texto = html.unescape(re.sub(r"<[^>]*>", "", texto))
+                texto = _texto_de_html(texto)
         adjuntos = [p.get_filename() or "sin nombre" for p in m.iter_attachments()]
     except Exception:
         texto = "No se puede mostrar este correo. Ábrelo con «Abrir archivo»."
+    m = cc.cabecera_segura(crudo)
     return {"de": _campo(m, "From"), "para": _campo(m, "To"), "asunto": _campo(m, "Subject"),
             "fecha": _campo(m, "Date"), "adjuntos": adjuntos,
-            "texto": re.sub(r"\n\s*\n\s*\n+", "\n\n", texto).strip()[:20000]}
+            "texto": re.sub(r"\n(?:[^\S\n]*\n){2,}", "\n\n", texto[:MAX_HTML]).strip()[:20000]}

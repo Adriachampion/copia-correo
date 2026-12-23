@@ -1,4 +1,5 @@
 """Lo que la ventana puede pedir. Sin nada de ventanas, para poder probarlo."""
+import contextlib
 import hashlib
 import imaplib
 import json
@@ -8,15 +9,21 @@ import shutil
 import socket
 import ssl
 import threading
+import time
 import urllib.parse
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import almacen
 import buscar
 import buzones as bz
 import copia_correo as cc
+import dav
+import extras
+import extras_api
+import historial
+import liberar as lb
 import registro
 import tareas
 from registro import VERSION, log
@@ -109,9 +116,48 @@ def guardados(buzon):
     return buzon.get("correos_correctos", ultima.get("correos") if ultima.get("estado") == "bien" else None)
 
 
-def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None):
+def solo_en_la_copia(carpeta):
+    """Cuántos liberados siguen sin estar en el servidor. Se comparan por contenido:
+    al devolverlos vuelven con otro número."""
+    fuera, en_servidor = [], set()
+    for meta in carpeta.glob("*/carpeta.json"):
+        try:
+            presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            presentes = set()
+        indice = cc.leer_indice(meta.parent)
+        en_servidor.update(indice[c].get("sha256") for c in presentes if c in indice)
+        fuera += [indice[c].get("sha256") for c in lb.liberados(meta.parent)
+                  if c in indice and c not in presentes]
+    return sum(1 for huella in fuera if huella not in en_servidor)
+
+
+def cliente_dav(correo, usuario, clave, servidor, escritas, pedir):
+    permitidos = set()
+    for escrita in ("", *(escritas or {}).values()):
+        permitidos |= dav.permitidos_para(correo, servidor, escrita)
+    return dav.Cliente(usuario, clave, permitidos, pedir)
+
+
+def copiar_agenda(buzon, clave, carpeta, pedir, parar=None):
+    """Contactos y calendarios. Que fallen no estropea la copia del correo."""
+    if not pedir or buzon.get("tipo") in ("google", "microsoft"):  # usan otro tipo de acceso
+        return {"problemas": []}
+    try:
+        escritas = buzon.get("agenda") or {}
+        cliente = cliente_dav(buzon["correo"], buzon["usuario"],
+                              clave or clave_guardada(buzon, {}), buzon["servidor"], escritas, pedir)
+        return dav.copiar(cliente, carpeta, buzon["correo"], buzon["servidor"], escritas, parar)
+    except Exception:  # noqa: BLE001 - nunca tumba la copia del correo
+        log.exception("agenda")
+        return {"problemas": ["No se han podido copiar los contactos y calendarios."]}
+
+
+def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, pedir=None):
     """Copia y verifica un buzón, y anota el resultado. Devuelve el resultado."""
     buzon = bz.buscar(ident)
+    if buzon.get("archivado"):
+        raise Aviso("Está archivado. Pulsa «Volver a activar» para copiarlo.")
     carpeta = ruta_larga(bz.carpeta_de(buzon))
     resultado = {"estado": "fallo", "correos": 0, "bytes": 0, "problemas": [], "faltan": 0}
     try:
@@ -121,8 +167,15 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None):
                           ultima={**resultado, "estado": "interrumpida",
                                          "fecha": datetime.now().isoformat(timespec="seconds")})
             sesion = abrir_sesion(buzon, clave, conexion)
+            ajustes = bz.preferencias()
+            if ajustes["limite"]:
+                sesion.freno = extras.Freno(ajustes["limite"], ajustes["franja_desde"],
+                                            ajustes["franja_hasta"])
             if buzon["recordar"] and not almacen.leer(buzon["servidor"], buzon["usuario"]):
                 almacen.guardar(buzon["servidor"], buzon["usuario"], clave)
+            cuota = lb.cuota(sesion)
+            if cuota:
+                bz.actualizar(ident, cuota=list(cuota))
             try:
                 try:
                     carpeta.mkdir(parents=True, exist_ok=True)
@@ -137,7 +190,12 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None):
                 sesion.cerrar()
             if progreso:
                 progreso({"comprobando": True})
+            if any(carpeta.glob("*/liberados.jsonl")):
+                bz.actualizar(ident, liberados=solo_en_la_copia(carpeta))
             _, octetos, problemas = cc.verificar(carpeta, parar=parar)
+            # solo sale a la red de verdad cuando el correo también va por la conexión de verdad
+            agenda = copiar_agenda(buzon, clave, carpeta,
+                                   pedir or (dav.pedir if conexion is cc.conectar else None), parar)
             filas = resumen["carpetas"]
             resultado.update(
                 correos=sum(f["copiados"] for f in filas), bytes=octetos,
@@ -148,6 +206,12 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None):
                            for f in filas
                            if "error" in f or f["copiados"] < f["en_servidor"]] or problemas[:20],
                 estado="bien" if resumen["completo"] and not problemas else "problemas")
+            resultado.update(contactos=agenda.get("contactos"), calendarios=agenda.get("calendarios"))
+            if agenda["problemas"]:
+                resultado.update(estado="problemas",
+                                 problemas=resultado["problemas"] + agenda["problemas"])
+            extras_api.tras_copia(buzon, carpeta, resumen, resultado["estado"] == "bien",
+                                  progreso, parar)
             for f in filas:
                 if "error" in f or f["fallos"]:
                     log.warning("carpeta %s: %s fallos, %s", f["carpeta"], f["fallos"], f.get("error"))
@@ -171,25 +235,181 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None):
     if resultado["estado"] == "bien":
         cambios["ultima_correcta"] = ahora
         cambios["correos_correctos"] = resultado["correos"]
+        cambios["bytes_correctos"] = resultado["bytes"]
+        cambios["contactos"], cambios["citas"] = resultado.get("contactos"), resultado.get("calendarios")
     bz.actualizar(ident, **cambios)
+    historial.anotar(ident, "copia", estado=resultado["estado"], correos=resultado["correos"],
+                     bytes=resultado["bytes"], contactos=resultado.get("contactos"),
+                     citas=resultado.get("calendarios"), problema=(resultado["problemas"] or [""])[0])
     return resultado
 
 
-class Api:
+MESES_LIMPIEZA = (6, 12, 24)
+LINEA = re.compile(r"^\s*([^\s;,:]+@[^\s;,:]+)(?:[\s;,:]+(.*?))?\s*$")
+
+
+def leer_lista(texto):
+    """Una cuenta por línea: «correo contraseña». Devuelve ({correo: clave}, líneas que no valen)."""
+    cuentas, malas = {}, []
+    for numero, linea in enumerate(str(texto).splitlines(), 1):
+        if not linea.strip() or linea.lstrip().startswith("#"):
+            continue
+        partes = LINEA.match(linea)
+        if partes and bz.CORREO.match(partes[1].lower()):
+            cuentas[partes[1].lower()] = partes[2] or ""
+        else:
+            malas.append(numero)  # el número, nunca el texto: puede llevar la contraseña
+    return cuentas, malas
+
+
+def a_limpiar(carpeta, meses):
+    """Lo que borraría ahora la limpieza automática: (claves, filtro, foto, cuántos, bytes, total).
+    Nunca toca borradores ni destacados."""
+    inventario = lb.inventario(carpeta)
+    filtro = lb.filtro({"antes": time.time() - meses * 30.44 * 86400,
+                        "carpetas": [c["dir"] for c in inventario if not c["borradores"]]})
+    claves = lb.elegidos(carpeta, filtro)
+    for directorio, elegidas in claves.items():  # un borrador fuera de su carpeta tampoco
+        indice = cc.leer_indice(carpeta / directorio)
+        try:
+            marcas = json.loads((carpeta / directorio / "marcas.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            marcas = {}
+        claves[directorio] = {c for c in elegidas
+                              if "\\draft" not in str(marcas.get(c, indice[c]["flags"])).lower()}
+    claves = {d: cs for d, cs in claves.items() if cs}
+    pesos = [m[1] for c in inventario for m in c["correos"] if m[4] in claves.get(c["dir"], ())]
+    return (claves, filtro, Api._foto(carpeta, inventario), len(pesos), sum(pesos),
+            sum(len(c["correos"]) for c in inventario))
+
+
+def limpiar(ident, clave, conexion=cc.conectar):
+    """Tras una copia programada correcta, quita del servidor lo que pasa del plazo.
+    Devuelve el problema que haya que avisar, o "". Ante cualquier duda no borra."""
+    buzon = bz.buscar(ident)
+    meses = (buzon or {}).get("limpieza")
+    if meses not in MESES_LIMPIEZA or buzon["tipo"] == "google":
+        return ""
+    if buzon.get("alerta"):
+        return ("La limpieza automática no ha borrado nada porque hay un aviso sin revisar: "
+                + buzon["alerta"]["texto"])
+    borrados, octetos, problema = 0, 0, ""
+    try:
+        carpeta = ruta_larga(bz.carpeta_de(buzon))
+        with bz.bloqueo(ident):
+            claves, filtro, vistas, cuantos, _, total = a_limpiar(carpeta, meses)
+            if not cuantos:
+                return ""
+            previsto = buzon.get("limpieza_previsto")
+            tope = previsto + max(20, previsto // 10) if previsto is not None else max(500, total // 5)
+            if cuantos > tope:
+                problema = (f"La limpieza automática no ha borrado nada: iba a quitar {cuantos} "
+                            "correos, muchos más de lo normal. Revísalo en «Liberar espacio».")
+            else:
+                sesion = abrir_sesion(buzon, clave, conexion)
+                try:
+                    balance = lb.liberar(sesion, carpeta, claves, filtro, vistas=vistas)
+                    Api._anotar_liberados(ident, carpeta, lb.cuota(sesion))
+                finally:
+                    sesion.cerrar()
+                borrados, octetos = balance["borrados"], balance["bytes"]
+                if balance["problemas"] or balance["dudosos"]:
+                    problema = ("La limpieza automática no ha podido terminar: "
+                                + (balance["problemas"] or ["hay correos sin confirmar."])[0])
+                elif previsto is not None:
+                    bz.actualizar(ident, limpieza_previsto=None)
+    except (bz.Ocupado, Aviso, lb.NoSePuede) as error:
+        problema = f"La limpieza automática no se ha hecho: {error}"
+    except (OSError, ValueError, RuntimeError, imaplib.IMAP4.error, EOFError, cc.Cancelado):
+        log.exception("limpieza")
+        problema = "La limpieza automática ha fallado. Se volverá a intentar."
+    historial.anotar(ident, "liberar", automatica=True, borrados=borrados, bytes=octetos,
+                     estado="problemas" if problema else "bien", problema=problema)
+    return problema
+
+
+def proveedor(servidor):
+    """La etiqueta que dice de quién es el servidor."""
+    s = servidor.lower()
+    if s == bz.SERVIDOR_THEBITS:
+        return "Thebits"
+    if s.endswith(".correoseguro.dinaserver.com"):
+        return "Dinahosting"
+    if s == "imap.gmail.com":
+        return "Google"
+    if s.endswith(("outlook.com", "office365.com")):
+        return "Microsoft"
+    return ".".join(s.split(".")[-2:])
+
+
+SEMANAS = 8
+
+
+def lunes(hoy=None):
+    """El lunes de cada una de las últimas semanas, la actual al final."""
+    hoy = hoy or date.today()
+    ultimo = hoy - timedelta(days=hoy.weekday())
+    return [ultimo - timedelta(weeks=n) for n in range(SEMANAS - 1, -1, -1)]
+
+
+def por_semanas(sucesos, hoy=None):
+    """Cómo fue cada semana: basta una copia correcta para darla por buena."""
+    salida = [{"estado": "nada"} for _ in range(SEMANAS)]
+    inicios = lunes(hoy)
+    for s in reversed(sucesos):  # de la más antigua a la más reciente
+        if s["tipo"] != "copia":
+            continue
+        try:
+            dia = date.fromisoformat(str(s.get("fecha", ""))[:10])
+        except ValueError:
+            continue
+        n = (dia - inicios[0]).days // 7
+        if 0 <= n < SEMANAS and salida[n]["estado"] != "ok":
+            salida[n] = ({"estado": "ok", "correos": s.get("correos", 0)} if s.get("estado") == "bien"
+                         else {"estado": "no", "problema": s.get("problema", "")})
+    return salida
+
+
+def libre_en_disco(carpeta):
+    """Bytes libres donde van las copias, exista ya la carpeta o no; None si no se sabe."""
+    ruta = Path(carpeta)
+    for candidata in (ruta, *ruta.parents):
+        try:
+            return shutil.disk_usage(candidata).free
+        except OSError:
+            continue
+    return None
+
+
+def publicos(api):
+    """Lo único que la pantalla puede llamar. Se entrega función a función: al dar
+    el objeto entero, pywebview deja llegar a sus datos privados (las claves)."""
+    return [getattr(api, n) for n in dir(api) if not n.startswith("_") and callable(getattr(api, n))]
+
+
+class Api(extras_api.Extras):
     """Los métodos públicos se llaman desde JavaScript (window.pywebview.api)."""
 
     def __init__(self, conexion=cc.conectar, mx=bz.consultar_mx, programar=tareas.programar,
-                 existe=tareas.existe, ip=bz.direccion):
+                 existe=tareas.existe, ip=bz.direccion, pedir=None, arranque=tareas.poner_arranque):
+        self._pedir = pedir or (dav.pedir if conexion is cc.conectar else None)
         self._conexion, self._mx, self._programar = conexion, mx, programar
         self._existe, self._ip = existe, ip
+        self._arranque = arranque
         self._claves = {}  # contraseñas no guardadas, solo mientras la app esté abierta
         self._trabajo = {"activo": False}
+        self._vistos = {}  # lo que se enseñó en «Liberar espacio»
         self._parar = threading.Event()
         self._cerrojo = threading.Lock()
         self._ventana = None
 
     def _reprogramar(self):
         """Al abrir: si reinstalar borró las tareas, las copias automáticas vuelven."""
+        if bz.preferencias()["arranque"] and not bz.portable():
+            try:
+                self._arranque(True)
+            except OSError:
+                log.warning("no se ha podido volver a poner el arranque", exc_info=True)
         for b in bz.cargar():
             if b.get("repetir") in bz.PERIODOS:
                 try:
@@ -200,20 +420,87 @@ class Api:
 
     # --- consultas -----------------------------------------------------------
     def inicio(self):
-        lista = []
+        lista, actividad = [], []
         for b in bz.cargar():
             try:
                 falta = (bool(b.get("ultima_correcta"))
                          and not (bz.carpeta_de(b) / "resumen.json").is_file())
             except OSError:  # sin permiso o disco que no responde
                 falta = True
+            sucesos = historial.leer(b["id"])
+            actividad += [{**s, "id": b["id"], "correo": b["correo"]} for s in sucesos[:20]]
+            buena = b.get("ultima") if (b.get("ultima") or {}).get("estado") == "bien" else {}
             lista.append({**b, "atrasado": bz.atrasado(b),
+                          "seccion": extras_api.seccion_de(b),
+                          "etiquetas": extras_api.etiquetas_de(b),
                           "carpeta": str(bz.carpeta_de(b)),
                           "tiene_clave": bool(clave_guardada(b, self._claves)),
                           "guardados": guardados(b), "copiando": not libre(b["id"]),
-                          "falta": falta})
-        return {"buzones": lista, "destino": bz.destino_por_defecto(), "ayuda": AYUDA,
-                "version": VERSION}
+                          "liberados": b.get("liberados", 0),
+                          "falta": falta, "proveedor": proveedor(b["servidor"]),
+                          "bytes": b.get("bytes_correctos", buena.get("bytes", 0)),
+                          "contactos": b.get("contactos", buena.get("contactos")),
+                          "citas": b.get("citas", buena.get("calendarios")),
+                          "semanas": por_semanas(sucesos)})
+        preferencias = bz.preferencias()
+        destino = preferencias["destino"] or bz.destino_por_defecto()
+        actividad.sort(key=lambda s: str(s.get("fecha", "")), reverse=True)
+        return {"buzones": lista, "destino": destino, "ayuda": AYUDA, "version": VERSION,
+                "preferencias": preferencias, "portable": bool(bz.portable()),
+                "libre": libre_en_disco(destino), "actividad": actividad[:100],
+                "lleno_el": extras.llenado((historial.leer(b["id"]) for b in lista
+                                            if not b.get("archivado")), libre_en_disco(destino)),
+                "semanas": [d.isoformat() for d in lunes()]}
+
+    def preferir(self, cambios):
+        """Ajustes del programa. Solo entran los valores que se conocen."""
+        validos = {}
+        if cambios.get("menu") in ("iconos", "completo"):
+            validos["menu"] = cambios["menu"]
+        if cambios.get("tema") in ("sistema", "claro", "oscuro", "azul"):
+            validos["tema"] = cambios["tema"]
+        if "destino" in cambios and Path(str(cambios["destino"])).is_absolute():
+            validos["destino"] = str(cambios["destino"])
+        if isinstance(cambios.get("ocultos"), list):
+            validos["ocultos"] = [str(x) for x in cambios["ocultos"]][-500:]
+        if type(cambios.get("limite")) is int and 0 <= cambios["limite"] <= 1_000_000:
+            validos["limite"] = cambios["limite"]
+        for k in ("franja_desde", "franja_hasta"):
+            if k in cambios and (cambios[k] == "" or HORA.match(str(cambios[k]))):
+                validos[k] = str(cambios[k])
+        if isinstance(cambios.get("bandeja"), bool):
+            validos["bandeja"] = cambios["bandeja"]
+        if isinstance(cambios.get("plegadas"), list):
+            validos["plegadas"] = [str(x)[:40] for x in cambios["plegadas"]][:60]
+        if isinstance(cambios.get("migracion"), dict):
+            m = cambios["migracion"]
+            validos["migracion"] = {"servidor": str(m.get("servidor", ""))[:200],
+                                    "paso": m.get("paso") if m.get("paso") in range(6) else 0,
+                                    "ids": [str(x) for x in m.get("ids") or []][:200]}
+        if isinstance(cambios.get("arranque"), bool):
+            if cambios["arranque"] and bz.portable():
+                return {"error": "La versión portable no puede abrirse sola al encender."}
+            try:
+                self._arranque(cambios["arranque"])
+            except OSError:
+                return {"error": "Windows no ha dejado cambiar el arranque."}
+            validos["arranque"] = cambios["arranque"]
+        bz.preferir(**validos)
+        return {}
+
+    def probar(self, ident):
+        """Entra y sale: comprueba servidor y contraseña sin copiar nada."""
+        buzon = bz.buscar(ident)
+        if not buzon:
+            return {"error": "Ese buzón ya no está."}
+        clave = clave_guardada(buzon, self._claves)
+        if not clave:
+            return {"error": "No hay contraseña guardada: escríbela en «Datos del buzón»."}
+        try:
+            abrir_sesion(buzon, clave, self._conexion).cerrar()
+        except (Aviso, OSError, RuntimeError, imaplib.IMAP4.error, EOFError) as error:
+            return {"error": str(error)}
+        return {}
 
     def en_la_nube(self, ruta):
         return bz.en_la_nube(str(ruta))
@@ -244,7 +531,13 @@ class Api:
         if not bz.CORREO.match(correo):
             return {"error": "Escribe una dirección de correo completa.",
                     "campo": "correo"}
-        if any(b["correo"] == correo for b in bz.cargar()):
+        iguales = [b for b in bz.cargar() if b["correo"] == correo]
+        escrito = str(datos.get("servidor", "")).strip()
+        if iguales and not escrito:
+            return {"error": "Ese buzón ya está en la lista. Si es la misma dirección en otro "
+                             "servidor, escribe el servidor.",
+                    "avanzado": True, "campo": "servidor"}
+        if any(bz.misma_cuenta(b, correo, escrito) for b in iguales):
             return {"error": "Ese buzón ya está en la lista.", "campo": "correo"}
         tipo = bz.tipo_de(correo, self._mx)
         servidor = str(datos.get("servidor", "")).strip()
@@ -289,6 +582,10 @@ class Api:
         else:
             return self._fallo_de_alta(fallos, tipo, servidor)
 
+        # otra alta de la misma cuenta pudo terminar mientras esta entraba
+        if any(b["correo"] == correo and (not escrito or bz.misma_cuenta(b, correo, candidato))
+               for b in bz.cargar()):
+            return {"error": "Ese buzón ya está en la lista.", "campo": "correo"}
         buzon = {"id": bz.nuevo_id(), "correo": correo, "usuario": usuario, "tipo": tipo,
                  "servidor": candidato, "puerto": int(puerto), "destino": destino,
                  "repetir": repetir, "hora": hora, "recordar": recordar,
@@ -340,6 +637,28 @@ class Api:
         if buzon["tipo"] == "google":
             clave = clave.replace(" ", "")
         recordar = bool(datos.get("recordar"))
+        limpieza = datos.get("limpieza", buzon.get("limpieza") or 0)
+        limpieza = limpieza if limpieza in MESES_LIMPIEZA else 0
+        previsto = buzon.get("limpieza_previsto")
+        if limpieza and (repetir == "no" or not recordar):
+            if "limpieza" in datos:
+                return {"error": "Para limpiar el servidor solo hace falta repetir la copia y "
+                                 "recordar la contraseña."}
+            limpieza = 0
+        if limpieza and limpieza != buzon.get("limpieza"):
+            try:
+                _, carpeta = self._para_liberar(ident)
+            except Aviso as error:
+                return {"error": str(error)}
+            _, _, _, previsto, octetos, _ = a_limpiar(carpeta, limpieza)
+            if datos.get("confirmado") is not True:
+                return {"confirmar": {"correos": previsto, "bytes": octetos}}
+        agenda = dict(buzon.get("agenda") or {})
+        for tipo in dav.TIPOS:
+            if tipo in datos:
+                agenda[tipo] = str(datos[tipo] or "").strip()
+                if agenda[tipo] and not agenda[tipo].startswith("https://"):
+                    return {"error": "Las direcciones de contactos y calendario empiezan por https://"}
         try:
             if clave:
                 abrir_sesion(buzon, clave, self._conexion).cerrar()
@@ -357,7 +676,8 @@ class Api:
                     self._claves[ident] = clave
         except (Aviso, OSError, RuntimeError) as error:
             return {"error": str(error)}
-        cambios = {"repetir": repetir, "hora": hora, "recordar": recordar}
+        cambios = {"repetir": repetir, "hora": hora, "recordar": recordar, "agenda": agenda,
+                   "limpieza": limpieza, "limpieza_previsto": previsto if limpieza else None}
         if repetir != buzon["repetir"]:
             cambios["programado_desde"] = datetime.now().isoformat(timespec="seconds")
         bz.actualizar(ident, **cambios)
@@ -382,6 +702,7 @@ class Api:
                 self._olvidar_clave(buzon)
                 self._claves.pop(ident, None)
                 bz.eliminar(ident)
+                historial.olvidar(ident)
         except bz.Ocupado:
             return {"error": OCUPADO}
         return {}
@@ -410,6 +731,8 @@ class Api:
         buzon = bz.buscar(ident)
         if not buzon:
             return {"error": "Ese buzón ya no está."}
+        if buzon.get("archivado"):
+            return {"error": "Está archivado. Pulsa «Volver a activar» para copiarlo."}
         clave = str(clave) or clave_guardada(buzon, self._claves)
         if not clave:
             return {"falta_clave": True}
@@ -418,40 +741,160 @@ class Api:
         if not buzon["recordar"]:
             self._claves[ident] = clave
         def funcion(progreso, parar):
-            resultado = hacer_copia(ident, clave, self._conexion, progreso, parar)
+            resultado = hacer_copia(ident, clave, self._conexion, progreso, parar, self._pedir)
             if resultado.get("clave_mal"):
                 self._claves.pop(ident, None)  # que la vuelva a preguntar
             return resultado
 
         return self._lanzar({"tipo": "copia", "id": ident, "correo": buzon["correo"]}, funcion)
 
-    def copiar_todos(self):
+    def _clave_de(self, buzon):
+        return clave_guardada(buzon, self._claves)
+
+    def _copia_final(self, ident, clave, progreso, parar):
+        return hacer_copia(ident, clave, self._conexion, progreso, parar, self._pedir)
+
+    def _sesion_en(self, buzon, servidor, clave):
+        return abrir_sesion({**buzon, "servidor": servidor, "puerto": 993}, clave, self._conexion)
+
+    def copiar_todos(self, solo=None):
         """Un buzón detrás de otro; los que no tienen contraseña se dicen al final."""
         con, sin = [], []
         for buzon in bz.cargar():
+            if buzon.get("archivado") or solo and buzon["id"] not in solo:
+                continue
             clave = clave_guardada(buzon, self._claves)
             (con if clave else sin).append((buzon, clave))
         if not con:
+            if not sin and solo:
+                return {"error": "Los marcados están archivados o ya no están."}
             return {"error": "Ningún buzón tiene la contraseña guardada."}
 
         def funcion(progreso, parar):
-            hechos = []
-            for n, (buzon, clave) in enumerate(con, 1):
-                if parar():
-                    break
-                progreso({"correo": f"{buzon['correo']} ({n} de {len(con)})", "hechos": 0,
-                          "total": 0, "carpeta": "", "comprobando": False})
-                try:
-                    r = hacer_copia(buzon["id"], clave, self._conexion, progreso, parar)
-                except Aviso as error:
-                    r = {"estado": "fallo", "correos": 0, "problemas": [str(error)]}
-                hechos.append({"id": buzon["id"], "correo": buzon["correo"], "estado": r["estado"],
-                               "correos": r["correos"], "problema": (r["problemas"] or [""])[0]})
-            bien = len(hechos) == len(con) and not sin and all(h["estado"] == "bien" for h in hechos)
-            return {"estado": "cancelada" if parar() else "bien" if bien else "problemas",
-                    "buzones": hechos, "sin_clave": [b["correo"] for b, _ in sin]}
+            return self._copiar_lista(con, [b["correo"] for b, _ in sin], progreso, parar)
 
         return self._lanzar({"tipo": "todos", "correo": ""}, funcion)
+
+    def _copiar_lista(self, con, sin, progreso, parar, fallidos=()):
+        hechos = []
+        for n, (buzon, clave) in enumerate(con, 1):
+            if parar():
+                break
+            progreso({"correo": f"{buzon['correo']} ({n} de {len(con)})", "hechos": 0,
+                      "total": 0, "carpeta": "", "comprobando": False})
+            try:
+                r = hacer_copia(buzon["id"], clave, self._conexion, progreso, parar, self._pedir)
+            except Aviso as error:
+                r = {"estado": "fallo", "correos": 0, "problemas": [str(error)]}
+            except Exception:
+                log.exception("copiar todos")
+                r = {"estado": "fallo", "correos": 0, "problemas": ["Algo ha fallado con este buzón."]}
+            hechos.append({"id": buzon["id"], "correo": buzon["correo"], "estado": r["estado"],
+                           "correos": r["correos"], "problema": (r["problemas"] or [""])[0]})
+        hechos += fallidos
+        bien = (len(hechos) == len(con) + len(fallidos) and not sin
+                and all(h["estado"] == "bien" for h in hechos))
+        return {"estado": "cancelada" if parar() else "bien" if bien else "problemas",
+                "buzones": hechos, "sin_clave": list(sin)}
+
+    def alta_varias(self, datos):
+        """Añade las cuentas de una lista y las copia una detrás de otra."""
+        cuentas, malas = leer_lista(datos.get("lista", ""))
+        if malas:
+            return {"error": "No entiendo estas líneas: " + ", ".join(map(str, malas[:10]))
+                             + ". Cada una es «correo contraseña»."}
+        if not cuentas or not all(cuentas.values()):
+            return {"error": "Escribe una cuenta por línea: correo, un espacio y su contraseña."}
+        comunes = {"repetir": datos.get("repetir"), "hora": datos.get("hora"),
+                   "destino": datos.get("destino", ""), "recordar": True}
+
+        def funcion(progreso, parar):
+            con, fallidos = [], []
+            for n, (correo, clave) in enumerate(cuentas.items(), 1):
+                if parar():
+                    break
+                progreso({"correo": f"{correo} ({n} de {len(cuentas)})", "hechos": 0, "total": 0})
+                iguales = [b for b in bz.cargar() if b["correo"] == correo]
+                ya = iguales[0] if iguales else None
+                try:
+                    if len(iguales) > 1:
+                        r = {"error": "Hay dos cuentas con esa dirección: cambia la contraseña "
+                                      "desde sus ajustes."}
+                    elif ya:
+                        r = self.ajustes(ya["id"], {**comunes, "clave": clave})
+                        r = r if "error" in r else {"id": ya["id"]}
+                    else:
+                        r = self._alta({**comunes, "correo": correo, "clave": clave})
+                except Exception:
+                    log.exception("alta de varias")
+                    r = {"error": "No se ha podido añadir."}
+                buzon = bz.buscar(r["id"]) if "id" in r else None
+                if buzon:
+                    con.append((buzon, clave))
+                else:
+                    fallidos.append({"correo": correo, "estado": "fallo", "correos": 0,
+                                     "problema": r.get("error", "No se ha podido añadir.")})
+            return self._copiar_lista(con, [], progreso, parar, fallidos)
+
+        return self._lanzar({"tipo": "todos", "correo": ""}, funcion)
+
+    def restaurar_varias(self, datos):
+        """Cada copia de una carpeta, a su buzón (también en un servidor nuevo)."""
+        raiz, ids = str(datos.get("carpeta", "")), datos.get("ids") or []
+        try:  # con ids, cada copia está donde diga su buzón
+            posibles = ([bz.carpeta_de(b) for b in bz.cargar() if b["id"] in ids] if ids
+                        else sorted(Path(raiz).iterdir()) if raiz else [])
+            copias = [p for p in posibles
+                      if p.is_dir() and any(ruta_larga(p).glob("*/carpeta.json"))]
+        except OSError:
+            copias = []
+        if not copias:
+            return {"error": "En esa carpeta no hay copias. Elige la que contiene una carpeta "
+                             "por dirección."}
+        cuentas, malas = leer_lista(datos.get("lista", ""))
+        if malas:
+            return {"error": "No entiendo estas líneas: " + ", ".join(map(str, malas[:10])) + "."}
+        if cuentas:
+            sobran = set(cuentas) - {bz.correo_de_carpeta(p).lower() for p in copias}
+            if sobran:
+                return {"error": "No hay copia de: " + ", ".join(sorted(sobran)[:5])}
+            copias = [p for p in copias if bz.correo_de_carpeta(p).lower() in cuentas]
+        trabajos, fallidos = [], []
+        for copia in copias:
+            correo = bz.correo_de_carpeta(copia).lower()
+            preparado = self.restaurar({"carpeta": str(copia), "correo": correo,
+                                        "clave": cuentas.get(correo, ""),
+                                        "servidor": datos.get("servidor", ""),
+                                        "que": datos.get("que")}, preparar=True)
+            if callable(preparado):
+                trabajos.append((correo, preparado))
+            else:
+                fallidos.append({"correo": correo, "estado": "fallo", "correos": 0,
+                                 "problema": preparado["error"]})
+        if not trabajos:
+            return {"error": fallidos[0]["correo"] + ": " + fallidos[0]["problema"]}
+
+        def funcion(progreso, parar):
+            hechos = []
+            for n, (correo, trabajo) in enumerate(trabajos, 1):
+                if parar():
+                    break
+                progreso({"correo": f"{correo} ({n} de {len(trabajos)})", "hechos": 0, "total": 0,
+                          "carpeta": ""})
+                try:
+                    r = trabajo(progreso, parar)
+                except Exception:
+                    log.exception("restaurar varias")
+                    r = {"estado": "fallo", "problemas": ["Algo ha fallado con este buzón."]}
+                hechos.append({"correo": correo, "estado": r["estado"],
+                               "correos": r.get("subidos", 0),
+                               "problema": (r["problemas"] or [""])[0]})
+            bien = (len(hechos) == len(trabajos) and not fallidos
+                    and all(h["estado"] == "bien" for h in hechos))
+            return {"estado": "cancelada" if parar() else "bien" if bien else "problemas",
+                    "buzones": hechos + fallidos, "sin_clave": []}
+
+        return self._lanzar({"tipo": "restaurar_varias", "correo": ""}, funcion)
 
     def cancelar(self):
         self._parar.set()
@@ -477,6 +920,8 @@ class Api:
                         self._anotar_dano(ident, carpeta, total, problemas[:20])
             except cc.Cancelado:
                 return {"estado": "cancelada", "correos": 0, "problemas": []}
+            historial.anotar(ident, "comprobacion", estado="problemas" if problemas else "bien",
+                             correos=total, problema=(problemas or [""])[0])
             return {"estado": "problemas" if problemas else "bien", "correos": total,
                     "bytes": octetos, "problemas": problemas[:20]}
 
@@ -515,19 +960,36 @@ class Api:
             return {"error": "En esa carpeta no hay ninguna copia."}
         ultima = cc.carpetas_de_la_ultima(ruta, metas)
         hay_ultima = any((m.parent / "presentes.json").exists() for m in metas)
-        return {"carpeta": str(carpeta), "correo": ruta.name, "hay_ultima": hay_ultima,
+        return {"carpeta": str(carpeta), "correo": bz.correo_de_carpeta(ruta), "hay_ultima": hay_ultima,
                 "ultima": sum(len(cc.fichas_a_restaurar(m.parent, True))
                               for m in metas if m.parent.name in ultima),
                 "todo": sum(len(cc.fichas_a_restaurar(m.parent, False)) for m in metas)}
 
-    def restaurar(self, datos):
+    def _cuenta_de(self, correo, servidor, origen):
+        """La cuenta guardada a la que se restaura; None si no hay o no se sabe cuál."""
+        iguales = [b for b in bz.cargar() if b["correo"] == correo]
+        for b in iguales:
+            if servidor and bz.misma_cuenta(b, correo, servidor):
+                return b
+        if len(iguales) == 1:
+            return iguales[0]
+        if not servidor:  # la copia que se restaura dice de quién es
+            origen = os.path.normcase(str(ruta_larga(str(origen))))
+            return next((b for b in iguales
+                         if os.path.normcase(str(ruta_larga(bz.carpeta_de(b)))) == origen), None)
+        return None
+
+    def restaurar(self, datos, preparar=False):
         origen = Path(str(datos.get("carpeta", "")))
         correo = str(datos.get("correo", "")).strip().lower()
         if not bz.CORREO.match(correo):
             return {"error": "Escribe el correo de destino completo."}
         if "error" in self.mirar_copia(origen):
             return {"error": "En esa carpeta no hay ninguna copia."}
-        guardado = next((b for b in bz.cargar() if b["correo"] == correo), None)
+        escrito = str(datos.get("servidor", "")).strip()
+        guardado = self._cuenta_de(correo, escrito, origen)
+        if not guardado and not escrito and sum(b["correo"] == correo for b in bz.cargar()) > 1:
+            return {"error": "Hay dos cuentas con esa dirección: escribe el servidor de destino."}
         tipo = guardado["tipo"] if guardado else bz.tipo_de(correo, self._mx)
         clave = str(datos.get("clave", ""))
         if tipo == "google":
@@ -548,6 +1010,8 @@ class Api:
             servidores = bz.candidatos(correo, tipo, servidor, self._ip)
         solo_ultima = datos.get("que") != "todo"
         solo = None
+        if datos.get("solo") == []:
+            return {"error": "Marca alguna carpeta."}
         if datos.get("solo"):
             solo = {}
             for elegido in datos["solo"]:
@@ -556,6 +1020,9 @@ class Api:
                     solo[carpeta] = None
                 elif solo.get(carpeta, set()) is not None:
                     solo.setdefault(carpeta, set()).add(str(clave_correo))
+
+        entre = [datos.get(k) if isinstance(datos.get(k), (int, float)) else None
+                 for k in ("desde", "hasta")]
 
         def funcion(progreso, parar):
             sesion, ultimo = None, "No se puede conectar con el buzón de destino."
@@ -575,24 +1042,244 @@ class Api:
             if not sesion:
                 return {"estado": "fallo", "problemas": [ultimo]}
             avisos = []
+            if guardado and guardado.get("limpieza"):
+                # lo restaurado es antiguo: la limpieza se lo volvería a llevar
+                bz.actualizar(guardado["id"], limpieza=0, limpieza_previsto=None)
+                avisos.append("La limpieza automática queda desactivada para que no vuelva a "
+                              "borrar lo restaurado. Puedes activarla en Ajustes.")
             destino = "destino-" + hashlib.sha1(correo.encode()).hexdigest()[:12]
             try:
-                with bz.bloqueo(destino):
+                with bz.bloqueo(destino), (bz.bloqueo(guardado["id"]) if guardado
+                                          else contextlib.nullcontext()):
                     subidos, omitidos, fallos = cc.restaurar_buzon(
                         sesion, ruta_larga(origen), aviso=avisos.append, solo_ultima=solo_ultima,
-                        progreso=progreso, parar=parar, solo=solo)
+                        progreso=progreso, parar=parar, solo=solo, entre=entre)
             except bz.Ocupado:
                 return {"estado": "fallo", "problemas": ["Ya se está restaurando en ese buzón."]}
             except cc.Cancelado:
                 return {"estado": "cancelada", "problemas": ["Has parado la restauración."]}
             finally:
                 sesion.cerrar()
-            return {"estado": "problemas" if fallos else "bien", "subidos": subidos,
-                    "omitidos": omitidos, "fallos": fallos,
+            agenda = {"problemas": []}
+            # contactos y calendarios van enteros: no tienen carpetas ni fechas de correo que filtrar
+            if self._pedir and solo is None and entre == [None, None] and tipo != "google":
+                try:
+                    propias = guardado and candidato == guardado["servidor"]
+                    escritas = (guardado.get("agenda") or {}) if propias else {}
+                    agenda = dav.restaurar(
+                        cliente_dav(correo, usuario, clave, candidato, escritas, self._pedir),
+                        ruta_larga(origen), correo, candidato, escritas, parar)
+                except Exception:  # noqa: BLE001 - el correo ya está restaurado
+                    log.exception("restaurar agenda")
+                    agenda = {"problemas": ["No se han podido restaurar contactos y calendarios."]}
+            if (subidos and guardado and guardado.get("liberados")
+                    and ruta_larga(origen) == ruta_larga(bz.carpeta_de(guardado))):
+                vueltos = min(subidos, guardado["liberados"])
+                bz.actualizar(guardado["id"], liberados=guardado["liberados"] - vueltos,
+                              correos_correctos=(guardados(guardado) or 0) + vueltos)
+            deorigen = next((b for b in bz.cargar()
+                             if ruta_larga(bz.carpeta_de(b)) == ruta_larga(origen)), guardado)
+            if deorigen:
+                historial.anotar(deorigen["id"], "restauracion", destino=correo, subidos=subidos,
+                                 omitidos=omitidos, fallos=fallos,
+                                 contactos=agenda.get("contactos"), citas=agenda.get("calendarios"),
+                                 estado="problemas" if fallos or agenda["problemas"] else "bien")
+            return {"estado": "problemas" if fallos or agenda["problemas"] else "bien",
+                    "subidos": subidos, "omitidos": omitidos, "fallos": fallos,
+                    "contactos": agenda.get("contactos"), "calendarios": agenda.get("calendarios"),
                     "problemas": [carpeta_legible(a.strip()) for a in avisos
-                                  if not a.endswith("hecho")]}
+                                  if not a.endswith("hecho")] + agenda["problemas"]}
 
+        if preparar:
+            return funcion
         return self._lanzar({"tipo": "restauracion", "correo": correo}, funcion)
+
+    # --- liberar espacio -----------------------------------------------------
+    def _para_liberar(self, ident):
+        """(buzón, carpeta) si se puede borrar; si no, Aviso."""
+        buzon = bz.buscar(ident)
+        if not buzon:
+            raise Aviso("Ese buzón ya no está.")
+        if buzon["tipo"] == "google":
+            raise Aviso("En Gmail no se puede liberar espacio desde aquí: sus etiquetas "
+                        "comparten los mismos correos. Hazlo desde Gmail.")
+        carpeta = ruta_larga(bz.carpeta_de(buzon))
+        try:
+            resumen = json.loads((carpeta / "resumen.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            resumen = {}
+        if not resumen.get("completo"):
+            raise Aviso("Primero haz una copia correcta: solo se borra lo que está copiado.")
+        return buzon, carpeta
+
+    def liberar_plan(self, ident):
+        try:
+            buzon, carpeta = self._para_liberar(ident)
+        except Aviso as error:
+            return {"error": str(error)}
+        inventario = lb.inventario(carpeta)
+        self._vistos[ident] = self._foto(carpeta, inventario)
+        return {"correo": buzon["correo"], "destino": str(bz.carpeta_de(buzon)),
+                "cuota": buzon.get("cuota"), "carpetas": inventario}
+
+    @staticmethod
+    def _foto(carpeta, inventario):
+        foto = {}
+        for c in inventario:
+            indice = cc.leer_indice(carpeta / c["dir"])
+            foto.update({(c["dir"], m[4]): indice[m[4]].get("sha256") for m in c["correos"]})
+        return foto
+
+    def liberar_muestra(self, ident, datos):
+        """Los cien correos más grandes de los que se van a borrar."""
+        try:
+            _, carpeta = self._para_liberar(ident)
+            claves = lb.elegidos(carpeta, lb.filtro(datos))
+        except (Aviso, ValueError) as error:
+            return {"error": str(error)}
+        todos = []
+        for directorio, elegidas in claves.items():
+            indice = cc.leer_indice(carpeta / directorio)
+            todos += [(indice[c]["bytes"], directorio, c, indice[c]) for c in elegidas]
+        todos.sort(key=lambda t: t[0], reverse=True)
+        salida = []
+        for peso, directorio, clave, ficha in todos[:100]:
+            datos_de = ficha.get("cab")
+            if not isinstance(datos_de, dict):
+                try:
+                    datos_de = buscar._cabecera(carpeta / directorio / f"{clave}.eml")
+                except OSError:
+                    datos_de = {}
+            momento = cc.instante(str(ficha["fecha"]))
+            salida.append({"dir": directorio, "clave": clave, "bytes": peso,
+                           "fecha": momento if isinstance(momento, float) else None,
+                           "de": datos_de.get("de", ""), "asunto": datos_de.get("asunto", "")})
+        return {"total": len(todos), "correos": salida}
+
+    def liberar(self, ident, datos, clave=""):
+        try:
+            buzon, carpeta = self._para_liberar(ident)
+            filtro = lb.filtro(datos)
+        except (Aviso, ValueError) as error:
+            return {"error": str(error)}
+        # la lista se cierra ahora: nunca se borra un correo que no se haya visto contado
+        vistos = self._vistos.get(ident)
+        if vistos is None:
+            return {"error": "Vuelve a abrir «Liberar espacio»."}
+        claves = {d: {c for c in cs if (d, c) in vistos}
+                  for d, cs in lb.elegidos(carpeta, filtro).items()}
+        claves = {d: cs for d, cs in claves.items() if cs}
+        if not claves:
+            return {"error": "No hay ningún correo que borrar con esas opciones."}
+        clave = str(clave) or clave_guardada(buzon, self._claves)
+        if not clave:
+            return {"falta_clave": True}
+        if not libre(ident):
+            return {"error": OCUPADO}
+
+        def funcion(progreso, parar):
+            progreso({"fase": "copia"})
+            previa = hacer_copia(ident, clave, self._conexion, progreso, parar, self._pedir)
+            nada = {"borrados": 0, "bytes": 0, "dudosos": 0}
+            if previa["estado"] != "bien":
+                if previa.get("clave_mal"):
+                    self._claves.pop(ident, None)
+                return {**nada, "estado": "cancelada" if previa["estado"] == "cancelada" else "fallo",
+                        "problemas": ["No se ha borrado nada: la copia de antes no ha salido bien."]
+                                     + previa["problemas"]}
+            progreso({"fase": "borrado", "comprobando": False, "hechos": 0, "total": 0,
+                      "bytes": 0, "carpeta": ""})
+            try:
+                with bz.bloqueo(ident):
+                    sesion = abrir_sesion(buzon, clave, self._conexion)
+                    try:
+                        balance = lb.liberar(sesion, carpeta, claves, filtro, progreso, parar,
+                                             vistas=vistos)
+                        self._anotar_liberados(ident, carpeta, None)
+                        cuota = lb.cuota(sesion)
+                        if cuota:
+                            bz.actualizar(ident, cuota=list(cuota))
+                    finally:
+                        sesion.cerrar()
+            except (bz.Ocupado, Aviso, lb.NoSePuede) as error:
+                return {**nada, "estado": "fallo", "problemas": [str(error)]}
+            except cc.Cancelado:
+                return {**nada, "estado": "cancelada", "problemas": []}
+            estado = ("cancelada" if balance["parado"] else
+                      "problemas" if balance["problemas"] or balance["dudosos"] else "bien")
+            historial.anotar(ident, "liberar", estado=estado, borrados=balance["borrados"],
+                             bytes=balance["bytes"], problema=(balance["problemas"] or [""])[0])
+            return {**balance, "estado": estado, "cuota": list(cuota) if cuota else None,
+                    "antes": buzon.get("cuota")}
+
+        return self._lanzar({"tipo": "liberar", "id": ident, "correo": buzon["correo"]}, funcion)
+
+    @staticmethod
+    def _anotar_liberados(ident, carpeta, cuota):
+        fuera = solo_en_la_copia(carpeta)
+        quedan = sum(len(c["correos"]) for c in lb.inventario(carpeta))
+        cambios = {"liberados": fuera, "correos_correctos": quedan, "en_servidor": None}
+        ultima = (bz.buscar(ident) or {}).get("ultima")
+        if ultima:
+            cambios["ultima"] = {**ultima, "correos": quedan}
+        if cuota:
+            cambios["cuota"] = list(cuota)
+        bz.actualizar(ident, **cambios)
+
+    def devolver(self, ident, clave=""):
+        """Sube otra vez lo que se borró la última vez."""
+        buzon = bz.buscar(ident)
+        if not buzon:
+            return {"error": "Ese buzón ya no está."}
+        carpeta = ruta_larga(bz.carpeta_de(buzon))
+        anotados = {m.parent.name: lb.liberados(m.parent) for m in carpeta.glob("*/carpeta.json")}
+        ultimo = max((l for d in anotados.values() for l in d.values()), default=None)
+        solo = [{"dir": d, "clave": c} for d, lotes in anotados.items()
+                for c, l in lotes.items() if l == ultimo]
+        if not solo:
+            return {"error": "No hay nada que devolver."}
+        return self.restaurar({"carpeta": str(bz.carpeta_de(buzon)), "correo": buzon["correo"],
+                               "que": "todo", "solo": solo, "clave": clave})
+
+    def restaurar_plan(self, carpeta):
+        """Carpetas de una copia y la fecha de cada correo, para elegir qué devolver."""
+        ruta = ruta_larga(str(carpeta))
+        metas = sorted(ruta.glob("*/carpeta.json")) if str(carpeta) else []
+        if not metas:
+            return {"error": "En esa carpeta no hay ninguna copia."}
+        ultimas = cc.carpetas_de_la_ultima(ruta, metas)
+        salida = []
+        for meta in metas:
+            en_ultima = ({f["clave"] for f in cc.fichas_a_restaurar(meta.parent, True)}
+                         if meta.parent.name in ultimas else set())
+            correos = []
+            for ficha in cc.fichas_a_restaurar(meta.parent, False):
+                momento = cc.instante(str(ficha["fecha"]))
+                correos.append([momento if isinstance(momento, float) else None,
+                                ficha["clave"] in en_ultima])
+            salida.append({"dir": meta.parent.name, "nombre": buscar._nombre(meta),
+                           "correos": correos})
+        salida.sort(key=lambda c: (c["nombre"] != "Entrada", c["nombre"].casefold()))
+        return {"carpetas": salida}
+
+    def historial(self, ident):
+        """Qué hay copiado de cada carpeta y qué se ha hecho con el buzón."""
+        buzon = bz.buscar(ident)
+        if not buzon:
+            return {"error": "Ese buzón ya no está."}
+        try:
+            filas = json.loads((ruta_larga(bz.carpeta_de(buzon)) / "resumen.json")
+                               .read_text(encoding="utf-8"))["carpetas"]
+        except (OSError, ValueError, KeyError, TypeError):
+            filas = []
+        try:  # el archivo está en la carpeta de la copia: puede venir tocado
+            carpetas = [{"nombre": carpeta_legible(str(f["carpeta"])), "copiados": int(f["copiados"]),
+                         "en_servidor": int(f["en_servidor"]),
+                         "bien": "error" not in f and f["copiados"] == f["en_servidor"]} for f in filas]
+        except (KeyError, TypeError, ValueError):
+            carpetas = []
+        carpetas.sort(key=lambda c: (c["bien"], c["nombre"] != "Entrada", c["nombre"].casefold()))
+        return {"correo": buzon["correo"], "carpetas": carpetas, "sucesos": historial.leer(ident)}
 
     # --- dentro de la copia --------------------------------------------------
     def buscar(self, datos):

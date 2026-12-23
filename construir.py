@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -23,7 +24,7 @@ Instalar
 3. Ábrelo desde el icono del escritorio.
 
 Probar
-- Añade un buzón, pulsa «Crear copia» y espera a que ponga «verificada».
+- Añade un buzón, pulsa «Crear copia» y espera a que ponga «comprobada».
 - Prueba «Comprobar copia» y «Buscar correos».
 - Para probar «Restaurar», usa solo un correo de pruebas.
 - Gmail necesita una «contraseña de aplicación». Microsoft (Outlook, Hotmail,
@@ -32,6 +33,10 @@ Probar
 Si algo falla
 Ayuda > Abrir el registro de errores, y manda registro.log a hola@thebits.net.
 El registro no guarda contraseñas ni el contenido de los correos.
+
+Sin instalar (portable)
+Descomprime CopiaCorreo-portable-{version}.zip donde quieras (también un disco USB)
+y abre CopiaCorreo.exe.
 
 Desinstalar
 Ajustes de Windows > Aplicaciones > Copia de correo. Las copias no se borran.
@@ -102,7 +107,21 @@ if __name__ == "__main__":
     setup = entrega / f"CopiaCorreo-Setup-{VERSION}.exe"
     subprocess.run([str(makensis), "/V2", "/INPUTCHARSET", "UTF8", f"/DVERSION={VERSION}",
                     f"/DSALIDA={setup}", str(AQUI / "instalador.nsi")], cwd=AQUI, check=True)
+    # la misma carpeta, sin instalar: portable.txt hace que todo se quede junto al programa
+    portable = entrega / f"CopiaCorreo-portable-{VERSION}.zip"
+    with zipfile.ZipFile(portable, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for archivo in sorted((AQUI / "dist" / "CopiaCorreo").rglob("*")):
+            if archivo.is_file():
+                z.write(archivo, Path("CopiaCorreo") / archivo.relative_to(AQUI / "dist" / "CopiaCorreo"))
+        z.writestr("CopiaCorreo/portable.txt",
+                   "Versión portable: los ajustes y las copias se guardan en esta carpeta.\r\n"
+                   "Las contraseñas se quedan en cada ordenador (Administrador de credenciales),\r\n"
+                   "y las copias programadas también: en otro equipo hay que volver a activarlas.\r\n")
+    (entrega / f"{portable.name}.sha256").write_text(
+        f"{hashlib.sha256(portable.read_bytes()).hexdigest()}  {portable.name}\n", encoding="ascii")
     huella = hashlib.sha256(setup.read_bytes()).hexdigest()
+    # instalar.ps1 lo exige en cada versión publicada
+    (entrega / f"{setup.name}.sha256").write_text(f"{huella}  {setup.name}\n", encoding="ascii")
     (entrega / "LEEME.txt").write_text(
         LEEME.format(version=VERSION, setup=setup.name, huella=huella), encoding="utf-8-sig")
     print(f"Instalador: {setup} ({setup.stat().st_size / 1e6:.1f} MB)\nSHA-256: {huella}")

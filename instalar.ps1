@@ -7,7 +7,7 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = 'Adriachampion/copia-correo'
 $version = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'copia-correo' }
 $setup = $version.assets | Where-Object { $_.name -like '*Setup*.exe' } | Select-Object -First 1
-$suma = $version.assets | Where-Object { $_.name -like '*.sha256' } | Select-Object -First 1
+$suma = $version.assets | Where-Object { $setup -and $_.name -eq "$($setup.name).sha256" } | Select-Object -First 1
 if (-not $setup -or -not $suma) { Write-Host 'La última versión no tiene instalador.'; return }
 
 $carpeta = Join-Path $env:TEMP ('copia-correo-' + [guid]::NewGuid())

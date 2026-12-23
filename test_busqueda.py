@@ -138,6 +138,36 @@ class Copia(test_app.Aplicacion):
         r = self.restaurar(ident, solo=[{"dir": self.entrada(ident).name}])
         self.assertEqual(2, r["subidos"])
 
+    def test_una_linea_de_indice_incompleta_no_rompe_el_buzon(self):
+        ident = self.copiado(correo(1), correo(2))
+        ruta = self.entrada(ident) / "indice.jsonl"
+        ruta.write_text(ruta.read_text(encoding="utf-8").replace('"bytes"', '"bytez"', 1), encoding="utf-8")
+        self.assertEqual("bien", self.copiar(ident)["estado"])
+
+    def test_de_una_carpeta_borrada_todo_cuenta_como_borrado(self):
+        self.servidor.carpetas["INBOX.Vieja"] = [(correo(9), "", FECHA)]
+        ident = self.copiado(correo(1))
+        del self.servidor.carpetas["INBOX.Vieja"]
+        self.copiar(ident)
+        r = self.api.buscar({"carpeta": str(self.carpeta(ident)), "borrados": True})
+        self.assertEqual(1, r["total"])
+
+    def test_cambio_de_uidvalidity_no_duplica_la_busqueda(self):
+        ident = self.copiado(correo(1), correo(2))
+        self.servidor.validez = 8
+        self.copiar(ident)
+        self.assertEqual(2, self.api.buscar({"carpeta": str(self.carpeta(ident))})["total"])
+
+    def test_dos_carpetas_con_el_mismo_nombre_de_destino(self):
+        self.servidor.separador = "/"
+        self.servidor.carpetas.update({"a.b": [(correo(5), "", FECHA)], "a_b": [(correo(6), "", FECHA)]})
+        ident = self.copiado(correo(1))
+        self.servidor.separador = "."
+        self.servidor.carpetas.clear()
+        self.servidor.carpetas["INBOX"] = []
+        self.restaurar(ident, que="todo")
+        self.assertEqual({"INBOX", "a_b"}, set(self.servidor.carpetas))
+
     def test_copiar_todos(self):
         self.alta()
         self.alta(correo="bea@empresa.com")
@@ -149,6 +179,30 @@ class Copia(test_app.Aplicacion):
 # las pruebas heredadas ya se pasan en test_app.py
 for nombre in [n for n in dir(test_app.Aplicacion) if n.startswith("test_")]:
     setattr(Copia, nombre, None)
+
+
+class Cabeceras(unittest.TestCase):
+    """La búsqueda usa las cabeceras anotadas y no abre el .eml."""
+
+    def test_del_indice_y_de_las_copias_antiguas(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as temporal:
+            carpeta = Path(temporal) / "INBOX_x"
+            carpeta.mkdir()
+            cc.escribir_json(carpeta / "carpeta.json", {"nombre_imap": "INBOX"})
+            cuerpo = b"From: ana@ejemplo.es\r\nSubject: =?utf-8?q?Presupuesto_a=C3=B1o?=\r\n\r\nhola"
+            (carpeta / "1-1.eml").write_bytes(cuerpo)
+            (carpeta / "1-2.eml").write_bytes(cuerpo)
+            linea = {"bytes": len(cuerpo), "sha256": "a"}
+            (carpeta / "indice.jsonl").write_text(
+                json.dumps({**linea, "clave": "1-1", "cab": cc.cabeceras(cuerpo)}) + "\n"
+                + json.dumps({**linea, "clave": "1-2"}) + "\n", encoding="utf-8")
+            buscar._CABECERAS.clear()
+            self.assertEqual(buscar.buscar(Path(temporal), "presupuesto ano")["total"], 2)
+            guardadas = json.loads((carpeta / "cabeceras.json").read_text(encoding="utf-8"))
+            self.assertEqual(list(guardadas), ["1-2"])  # la 1-1 ya estaba en el índice
+
 
 if __name__ == "__main__":
     unittest.main()

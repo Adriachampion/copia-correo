@@ -18,6 +18,8 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 
 ¿Prefieres hacerlo a mano? Descarga el `Setup.exe` desde [Releases](https://github.com/Adriachampion/copia-correo/releases/latest). Como no está firmado, Windows puede avisar: «Más información» → «Ejecutar de todas formas».
 
+**Sin instalar:** descarga el ZIP portable de Releases, descomprímelo y abre `CopiaCorreo.exe`. Ajustes y copias se quedan en esa carpeta; las contraseñas y las copias programadas, en cada ordenador.
+
 ## Qué hace
 
 | | |
@@ -27,18 +29,28 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 | ![Confirmar antes de restaurar](docs/capturas/restaurar.png) | **Restaura** todo, una carpeta o un solo correo. No borra ni duplica. |
 
 - **Comprueba** cada archivo guardado y avisa si falta algo.
-- **Copiar todos** los buzones de una vez.
+- **Contactos y calendarios** (CardDAV y CalDAV), si tu servidor los ofrece: se copian y se restauran sin duplicar ni enviar invitaciones.
+- **Liberar espacio**: borra del servidor lo antiguo, solo después de comprobar que está en la copia.
+- **Limpieza automática** (desactivada de fábrica): deja en el servidor solo los últimos 6 meses, 1 año o 2 años tras cada copia programada correcta.
+- **Varias cuentas a la vez**: se añaden desde una lista, se copian todas y se restauran en bloque, también en un hosting nuevo.
+- **Historial** de cada buzón: qué carpetas están copiadas y qué se ha restaurado o borrado.
+- **Secciones y etiquetas** para ordenar muchos buzones, con informe en PDF.
+- **Segunda copia** en disco USB o NAS, ensayo de recuperación y avisos de cambios raros.
+- **Archivo** de buzones de personas que se van, **cambio de hosting** paso a paso y lista de adjuntos grandes.
+- **Icono junto al reloj**, horario y límite de velocidad.
 
 ## Tu correo y tus contraseñas
 
-- Copiar no modifica nada en el servidor.
+- Copiar no modifica nada en el servidor. Solo se borra con «Liberar espacio» o si activas la limpieza automática.
 - No hay nube ni cuentas: los archivos se quedan en la carpeta que elijas.
 - Las contraseñas, si pides recordarlas, se guardan en el Administrador de credenciales de Windows.
-- Se conecta solo a tu servidor de correo, siempre cifrado. Para encontrarlo prueba los nombres habituales de tu dominio (`mail.`, `imap.` y el de Dinahosting); el de Thebits solo si tu dominio apunta a él.
+- Se conecta solo a tu servidor de correo, siempre cifrado. Para encontrarlo prueba los nombres habituales de tu dominio (`mail.`, `imap.` y el de Dinahosting); el de Thebits solo si tu dominio apunta a él. Para contactos y calendarios, solo a ese servidor (en Dinahosting, también a su webmail) o a la dirección que escribas.
 - **Los `.eml` no van cifrados**: quien use tu equipo puede leerlos.
 
 ## Qué funciona y qué no
 
+- **No se copian** filtros, reglas, firmas ni respuestas automáticas.
+- Contactos, calendarios, liberar espacio y portable son nuevos: probados con servidores simulados.
 - Cualquier correo IMAP. Probada sobre todo con servidores simulados: antes de confiar en ella, haz una restauración de prueba con un buzón tuyo.
 - Gmail: necesita una «contraseña de aplicación».
 - Microsoft (Outlook, Hotmail, Microsoft 365): todavía no.

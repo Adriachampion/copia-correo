@@ -20,6 +20,8 @@ import base64
 import errno
 import email.parser
 import getpass
+import email
+import email.policy
 import hashlib
 import imaplib
 import json
@@ -116,6 +118,7 @@ class Buzon:
         self.virtuales = set()
         self.roto = False
         self.parar = None
+        self.freno = None  # límite de velocidad, compartido entre sesiones
         self.m = None
         self.abrir()
 
@@ -131,7 +134,7 @@ class Buzon:
     def clon(self):
         """Otra sesión del mismo buzón, para trabajar a la vez."""
         otro = Buzon(*self.datos, self.conexion)
-        otro.parar = self.parar
+        otro.parar, otro.freno = self.parar, self.freno
         return otro
 
     def cerrar(self):
@@ -272,17 +275,71 @@ class Buzon:
                 uid = uid_de(datos, n)
                 if uid is not None:
                     salida[uid] = parte[1]
+        if self.freno:
+            self.freno.pasa(sum(map(len, salida.values())), self.parar)
         return salida
 
     def mensaje(self, uid):
         return self.lote([uid]).get(uid)
 
-    def es_gmail(self):
+    def capacidades(self):
+        """Las que anuncia el servidor una vez dentro (antes puede callar algunas)."""
         try:
             _, datos = self.m.capability()
         except imaplib.IMAP4.error:
-            return False
-        return any(d and b"X-GM-EXT-1" in d.upper() for d in datos)
+            return set()
+        return set(b" ".join(d for d in datos if d).upper().split())
+
+    def es_gmail(self):
+        return b"X-GM-EXT-1" in self.capacidades()
+
+    def estado(self, carpeta, con_modseq=False):
+        """Cuántos correos tiene una carpeta, sin abrirla; None si no lo dice."""
+        pide = pedido_de_estado(con_modseq)
+        try:
+            vale, datos = self._reintentar(
+                lambda: self.m.status(comillas(carpeta), f"({pide})"))
+        except (imaplib.IMAP4.error, UnicodeError):
+            return None
+        if vale != "OK":
+            return None
+        texto = b" ".join(d if isinstance(d, bytes) else d[0] for d in datos if d)
+        return leer_estado(texto, pide)
+
+    def estados(self, con_modseq=False):
+        """El de todas las carpetas con una sola pregunta, si el servidor sabe
+        (LIST-STATUS); las que falten se preguntan una a una."""
+        if b"LIST-STATUS" not in self.capacidades():
+            return {}
+        pide = pedido_de_estado(con_modseq)
+
+        def pedir():
+            for tipo in ("LIST", "STATUS"):
+                self.m.untagged_responses.pop(tipo, None)
+            vale, datos = self.m._simple_command("LIST", '""', '"*"', "RETURN", f"(STATUS ({pide}))")
+            self.m.untagged_responses.pop("LIST", None)
+            return self.m._untagged_response(vale, datos, "STATUS")
+
+        try:
+            vale, lineas = self._reintentar(pedir)
+        except imaplib.IMAP4.error:
+            return {}
+        salida, literal = {}, None
+        for linea in lineas if vale == "OK" else []:
+            if isinstance(linea, tuple):
+                literal = linea[1]
+                continue
+            if literal is not None:
+                nombre, literal = literal, None
+            else:
+                m = re.match(rb'\s*(?:"((?:\\.|[^"\\])*)"|([^ "]+)) \(', linea or b"")
+                if not m:
+                    continue
+                nombre = m[2] if m[1] is None else re.sub(rb"\\(.)", rb"\1", m[1])
+            dato = leer_estado(linea, pide)
+            if dato:
+                salida[nombre.decode(errors="replace")] = dato
+        return salida
 
     def ids_gmail(self, uids):
         """uid -> identificador de Gmail: el mismo correo en dos etiquetas lo comparte."""
@@ -301,6 +358,17 @@ class Buzon:
                 if uid and ident:
                     salida[int(uid[1])] = ident[1]
         return salida
+
+
+def pedido_de_estado(con_modseq):
+    return "MESSAGES UIDNEXT UIDVALIDITY" + (" HIGHESTMODSEQ" if con_modseq else "")
+
+
+def leer_estado(texto, pide):
+    """Las cifras del último paréntesis; None si no están todas."""
+    cifras = dict(re.findall(rb"([A-Z]+) (\d+)", texto[texto.rfind(b"("):].upper()))
+    salida = {k: int(cifras[k.encode()]) for k in pide.split() if k.encode() in cifras}
+    return salida if len(salida) == len(pide.split()) else None
 
 
 def uid_de(datos, n):
@@ -406,6 +474,9 @@ def leer_indice(carpeta):
                 if ficha.get("baja"):
                     indice.pop(ficha["clave"], None)
                 else:
+                    ficha["bytes"] = int(ficha["bytes"])
+                    ficha.setdefault("flags", "")
+                    ficha.setdefault("fecha", "")
                     indice[ficha["clave"]] = ficha
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
@@ -435,7 +506,11 @@ def escribir(ruta, datos):
     # nombre corto: con el nombre final delante se pasaría del límite de Windows
     temporal = ruta.with_name(f"{os.getpid()}-{threading.get_ident()}.tmp")
     try:
-        temporal.write_bytes(datos)
+        with temporal.open("wb") as archivo:
+            archivo.write(datos)
+            if ruta.suffix == ".json":  # lo que manda sobre la copia
+                archivo.flush()
+                os.fsync(archivo.fileno())
         for intento in range(5):
             try:
                 temporal.replace(ruta)
@@ -476,6 +551,25 @@ def copiar_buzon(buzon, destino, aviso=print, progreso=None, parar=None):
         return _copiar(equipo, buzon, destino, aviso, progreso, parar)
     finally:
         equipo.cerrar()
+
+
+def sin_cambios(carpeta, ahora):
+    """Si el servidor demuestra que la carpeta sigue igual que cuando se copió
+    entera, y los archivos siguen ahí, (correos, bytes, perdidos); si no, None."""
+    try:
+        if json.loads((carpeta / "estado.json").read_text(encoding="utf-8")) != ahora:
+            return None
+        claves = json.loads((carpeta / "presentes.json").read_text(encoding="utf-8"))
+        if len(claves) != ahora["MESSAGES"] or not (carpeta / "marcas.json").exists():
+            return None
+        indice = leer_indice(carpeta)
+        fichas = [indice[k] for k in claves]
+        if not all(intacto(carpeta, f) for f in fichas):
+            return None
+        perdidos = dar_de_baja_perdidos(carpeta, indice, set(claves))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return len(fichas), sum(f["bytes"] for f in fichas), perdidos
 
 
 def _copiar(equipo, buzon, destino, aviso, progreso, parar):
@@ -525,15 +619,31 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
         if progreso:
             progreso(dict(avance))
 
+    # CONDSTORE da un número que cambia con cualquier novedad, también al leer o
+    # responder: sin él no se puede saber que una carpeta sigue igual
+    condstore = not gmail and b"CONDSTORE" in buzon.capacidades()
+    try:
+        primeros = buzon.estados(condstore)
+    except (RuntimeError, *CORTES):
+        primeros = {}
+    estados = {n: (time.monotonic(), d) for n, d in primeros.items()}
+
+    def estado(nombre):
+        visto, dato = estados.get(nombre, (None, None))
+        if visto is None or time.monotonic() - visto > 30:  # tras bajar mucho, preguntar otra vez
+            try:
+                dato = buzon.estado(nombre, condstore)
+            except (RuntimeError, *CORTES):
+                dato = None  # se anotará al copiar esa carpeta
+            estados[nombre] = time.monotonic(), dato
+        return dato
+
     if progreso:
         for nombre, _ in carpetas:
             comprobar_parada()
             if gmail and nombre in todos:
                 continue
-            try:
-                avance["total"] += len(buzon.examinar(nombre)[1])
-            except (RuntimeError, UnicodeError, imaplib.IMAP4.error, *CORTES):
-                pass  # se anotará al copiar esa carpeta
+            avance["total"] += (estado(nombre) or {}).get("MESSAGES", 0)
     vistos = set()  # identificadores de Gmail ya copiados desde otra carpeta
     for nombre, delim in carpetas:
         comprobar_parada()
@@ -541,9 +651,25 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                 "nuevos": 0, "bytes": 0, "fallos": 0, "tamano_distinto": 0,
                 "directorio": nombre_en_disco(nombre)}
         resumen["carpetas"].append(fila)
+        carpeta = destino / nombre_en_disco(nombre)
+        foto = estado(nombre) if condstore else None
+        if foto and not foto["HIGHESTMODSEQ"]:
+            foto = None
+        igual = sin_cambios(carpeta, foto) if foto and not a_fondo else None
+        if igual:
+            fila["copiados"] = fila["en_servidor"] = igual[0]
+            fila["bytes"] = igual[1]
+            resumen["perdidos"] += igual[2]
+            avance["hechos"] += igual[0]
+            avisar_progreso()
+            aviso(f"  {fila['carpeta']}: sin cambios ({igual[0]})")
+            continue
+        try:
+            (carpeta / "estado.json").unlink(missing_ok=True)  # solo vale si se acaba entera
+        except OSError:
+            pass
         try:
             validez, uids = buzon.examinar(nombre)
-            carpeta = destino / nombre_en_disco(nombre)
             try:
                 carpeta.mkdir(exist_ok=True)
             except OSError as error:
@@ -551,6 +677,7 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
             escribir_json(carpeta / "carpeta.json", {
                 "nombre_imap": nombre, "delimitador": delim, "uso": buzon.usos.get(nombre)})
             indice = leer_indice(carpeta)
+            en_carpeta = {f"{validez}-{u}" for u in uids}  # antes de quitar repetidos
             ids = buzon.ids_gmail(uids) if gmail and uids else {}
             if gmail and nombre in todos:
                 uids = [u for u in uids if u not in ids or ids[u] not in vistos]
@@ -558,6 +685,12 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
             avance["carpeta"] = fila["carpeta"]
             fila["en_servidor"] = len(uids)
             fichas = buzon.fichas(uids) if uids else {}
+            for u in uids:
+                clave = f"{validez}-{u}"
+                ahora = fichas.get(u, {}).get("fecha")
+                antes = indice.get(clave, {}).get("fecha")
+                if ahora and antes and instante(ahora) != instante(antes):
+                    apartar(carpeta, indice, clave)
             faltan = [u for u in uids
                       if f"{validez}-{u}" not in indice
                       or not intacto(carpeta, indice[f"{validez}-{u}"], a_fondo)]
@@ -578,6 +711,11 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                         if ficha["tamano"] and len(cuerpo) < ficha["tamano"] * 0.9:
                             fila["fallos"] += 1
                             continue
+                        if ficha["tamano"] and len(cuerpo) < ficha["tamano"]:
+                            try:
+                                cuerpo = max(cuerpo, buzon.mensaje(uid) or b"", key=len)
+                            except (RuntimeError, imaplib.IMAP4.error, *CORTES):
+                                pass
                         clave = f"{validez}-{uid}"
                         mtime = guardar_correo(carpeta / f"{clave}.eml", cuerpo)
                         if mtime is None:
@@ -589,7 +727,8 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                         linea = {"clave": clave, "bytes": len(cuerpo),
                                  "sha256": hashlib.sha256(cuerpo).hexdigest(),
                                  "mtime": mtime,
-                                 "flags": ficha["flags"], "fecha": ficha["fecha"]}
+                                 "flags": ficha["flags"], "fecha": ficha["fecha"],
+                                 "cab": cabeceras(cuerpo)}
                         salida.write(json.dumps(linea) + "\n")
                         salida.flush()
                         indice[clave] = linea
@@ -602,18 +741,33 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                 anotados = [k for k in (f"{validez}-{u}" for u in uids)
                             if k in indice and intacto(carpeta, indice[k])]
                 escribir_json(carpeta / "presentes.json", anotados)
+            if fila["fallos"]:
+                otra, siguen = buzon.examinar(nombre)
+                if otra != validez:
+                    raise RuntimeError("la carpeta cambió en el servidor durante la copia")
+                idos = {u for u in faltan if u not in set(siguen) and f"{validez}-{u}" not in indice}
+                uids = [u for u in uids if u not in idos]
+                fila["fallos"] = max(0, fila["fallos"] - len(idos))
             presentes = [indice[k] for k in (f"{validez}-{u}" for u in uids)
                          if k in indice and intacto(carpeta, indice[k])]
             fila["copiados"] = len(presentes)
             fila["en_servidor"] = len(uids)
             # las marcas cambian después de copiar (leído, respondido)
+            try:
+                antes = json.loads((carpeta / "marcas.json").read_text(encoding="utf-8"))
+                antes = {k: antes[k] for k in anotados_como_liberados(carpeta) if k in antes}
+            except (OSError, ValueError, TypeError):
+                antes = {}
             escribir_json(carpeta / "marcas.json",
-                          {f"{validez}-{u}": d["flags"] for u, d in fichas.items()})
+                          {**antes, **{f"{validez}-{u}": d["flags"] for u, d in fichas.items()}})
             resumen["perdidos"] += dar_de_baja_perdidos(
-                carpeta, indice, {f"{validez}-{u}" for u in uids})
+                carpeta, indice, en_carpeta)
             claves = {f["clave"] for f in presentes}
             vistos.update(i for u, i in ids.items() if f"{validez}-{u}" in claves)
             fila["bytes"] = sum(f["bytes"] for f in presentes)
+            if (foto and not fila["fallos"] and foto["UIDVALIDITY"] == validez
+                    and fila["copiados"] == fila["en_servidor"]):
+                escribir_json(carpeta / "estado.json", foto)  # la de antes de mirar dentro
         except (RuntimeError, UnicodeError, imaplib.IMAP4.error, *CORTES) as error:
             fila["error"] = str(error)
         aviso(f"  {fila['carpeta']}: {fila['copiados']}/{fila['en_servidor']}"
@@ -626,17 +780,42 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
             if meta.parent.name not in actuales:
                 resumen["perdidos"] += dar_de_baja_perdidos(
                     meta.parent, leer_indice(meta.parent), set())
+                escribir_json(meta.parent / "presentes.json", [])
     resumen["completo"] = bool(resumen["carpetas"]) and all(
         "error" not in f and f["copiados"] == f["en_servidor"] for f in resumen["carpetas"])
     escribir_json(destino / "resumen.json", resumen)
     return resumen
 
 
+def apartar(carpeta, indice, clave):
+    """El servidor ha reutilizado el número de este correo para otro: el que ya
+    estaba copiado se conserva con otra clave, para no pisarlo."""
+    validez, uid = clave.split("-")
+    nueva = f"{validez}{int(time.time())}-{uid}"
+    ficha = {**indice.pop(clave), "clave": nueva}
+    ruta = carpeta / f"{clave}.eml"
+    if ruta.exists():  # primero la copia con el nombre nuevo, después el índice
+        escribir(carpeta / f"{nueva}.eml", ruta.read_bytes())
+        ficha["mtime"] = (carpeta / f"{nueva}.eml").stat().st_mtime_ns
+    with (carpeta / "indice.jsonl").open("a", encoding="utf-8") as salida:
+        salida.write("\n" + json.dumps(ficha) + "\n"
+                     + json.dumps({"clave": clave, "baja": True}) + "\n")
+        salida.flush()
+        os.fsync(salida.fileno())
+    anotados = carpeta / "liberados.jsonl"
+    if anotados.exists():  # si estaba liberado, que siga apuntando a él
+        escribir(anotados, anotados.read_bytes().replace(
+            f'"clave": "{clave}"'.encode(), f'"clave": "{nueva}"'.encode()))
+    ruta.unlink(missing_ok=True)
+    indice[nueva] = ficha
+
+
 def dar_de_baja_perdidos(carpeta, indice, en_servidor):
     """Archivos dañados de correos que ya no existen en el servidor: no tienen
     arreglo. Se apartan y se anota, para no avisar de lo mismo para siempre."""
+    liberados = set(anotados_como_liberados(carpeta))  # su única copia: que se note si falta
     perdidos = [k for k, f in indice.items()
-                if k not in en_servidor and not intacto(carpeta, f, si_no_se_lee=True)]
+                if k not in en_servidor and k not in liberados and not intacto(carpeta, f, si_no_se_lee=True)]
     if perdidos:
         with (carpeta / "indice.jsonl").open("a", encoding="utf-8") as salida:
             salida.write("\n")
@@ -652,6 +831,43 @@ def dar_de_baja_perdidos(carpeta, indice, en_servidor):
         except (OSError, ValueError, TypeError):
             pass
     return len(perdidos)
+
+
+def cabecera_segura(cuerpo):
+    """La cabecera de un correo recibido. Lo escribe cualquiera: hay líneas que
+    hacen fallar al analizador de Python, y entonces se lee sin interpretar."""
+    crudo = re.split(rb"\r?\n\r?\n", cuerpo[:128 * 1024], maxsplit=1)[0] + b"\r\n\r\n"
+    try:
+        return email.message_from_bytes(crudo, policy=email.policy.default)
+    except Exception:
+        return email.parser.BytesHeaderParser().parsebytes(crudo)
+
+
+def cabeceras(cuerpo):
+    """Remitente, destinatarios y asunto, para buscar sin abrir cada archivo."""
+    mensaje = cabecera_segura(cuerpo)
+    datos = {}
+    for campo, nombre in (("de", "From"), ("para", "To"), ("copia", "Cc"), ("asunto", "Subject")):
+        try:
+            datos[campo] = " ".join(str(mensaje.get(nombre, "")).split())
+        except Exception:  # hay cabeceras tan rotas que el analizador falla
+            datos[campo] = ""
+    return datos
+
+
+def intactos(carpeta, fichas, completa, parar=None):
+    """(ficha, está bien) de cada una, en orden. En paralelo: lo lento es abrir,
+    porque el antivirus mira cada archivo la primera vez."""
+    with ThreadPoolExecutor(16) as hilos:
+        tareas = [hilos.submit(intacto, carpeta, f, completa) for f in fichas]
+        try:
+            for ficha, tarea in zip(fichas, tareas):
+                if parar and parar():
+                    raise Cancelado()
+                yield ficha, tarea.result()
+        finally:
+            for tarea in tareas:
+                tarea.cancel()
 
 
 def verificar(destino, completa=False, parar=None):
@@ -686,11 +902,9 @@ def verificar(destino, completa=False, parar=None):
         if sin_anotar:
             problemas.append(f"{carpeta.name}: faltan {sin_anotar} correos en el índice")
         malos = 0
-        for ficha in indice.values():
-            if parar and parar():
-                raise Cancelado()
+        for ficha, bien in intactos(carpeta, list(indice.values()), completa, parar):
             total += 1
-            if not intacto(carpeta, ficha, completa):
+            if not bien:
                 malos += 1
                 continue
             octetos += ficha["bytes"]
@@ -857,12 +1071,23 @@ def subir(buzon, nombre, flags, fecha, cuerpo, huella):
     return motivo
 
 
+def anotados_como_liberados(carpeta):
+    """Claves que «Liberar espacio» sacó del servidor: siguen siendo parte del buzón."""
+    try:
+        texto = (carpeta / "liberados.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return list(dict.fromkeys(re.findall(r'"clave": "(\d+-\d+)"', texto)))
+
+
 def fichas_a_restaurar(carpeta, solo_ultima):
     indice = leer_indice(carpeta)
     ruta = carpeta / "presentes.json"
     if solo_ultima and ruta.exists():
         try:
-            return [indice[k] for k in json.loads(ruta.read_text(encoding="utf-8")) if k in indice]
+            claves = json.loads(ruta.read_text(encoding="utf-8"))
+            claves += [k for k in anotados_como_liberados(carpeta) if k not in set(claves)]
+            return [indice[k] for k in claves if k in indice]
         except (OSError, ValueError, TypeError):
             pass  # lista dañada: mejor devolver de más que no devolver nada
     return list(indice.values())
@@ -875,20 +1100,32 @@ def carpetas_de_la_ultima(origen, metas):
     except (OSError, ValueError, KeyError):
         filas = []
     nombres = {f["directorio"] for f in filas if "directorio" in f}
-    return nombres or {m.parent.name for m in metas}
+    con_liberados = {m.parent.name for m in metas if anotados_como_liberados(m.parent)}
+    return nombres | con_liberados if nombres else {m.parent.name for m in metas}
 
 
 def restaurar_buzon(buzon, origen, aviso=print, solo_ultima=False,
-                    progreso=None, parar=None, solo=None):
-    """solo: {directorio: claves, o None para la carpeta entera}."""
+                    progreso=None, parar=None, solo=None, entre=(None, None)):
+    """solo: {directorio: claves, o None para la carpeta entera}.
+    entre: (desde, hasta) en segundos; con alguno puesto, lo que no tenga fecha no sube."""
     equipo = Equipo(buzon)
     try:
-        return _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo)
+        return _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo, entre)
     finally:
         equipo.cerrar()
 
 
-def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=None):
+def en_fechas(ficha, entre):
+    desde, hasta = entre
+    if desde is None and hasta is None:
+        return True
+    momento = instante(str(ficha["fecha"]))
+    return (isinstance(momento, float) and (desde is None or momento >= desde)
+            and (hasta is None or momento < hasta))
+
+
+def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=None,
+               entre=(None, None)):
     """Sube al buzón lo que falte. No borra ni duplica."""
     metas = sorted(origen.glob("*/carpeta.json"))
     if not metas:
@@ -896,12 +1133,14 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
     buzon.parar = parar
     if solo is not None:
         metas = [m for m in metas if m.parent.name in solo]
-        solo_ultima = False
+        # elegir carpetas respeta «como estaba»; elegir correos concretos, no
+        solo_ultima = solo_ultima and all(v is None for v in solo.values())
 
     def elegidas(carpeta):
         fichas = fichas_a_restaurar(carpeta, solo_ultima)
         claves = solo.get(carpeta.name) if solo is not None else None
-        return fichas if claves is None else [f for f in fichas if f["clave"] in claves]
+        fichas = fichas if claves is None else [f for f in fichas if f["clave"] in claves]
+        return [f for f in fichas if en_fechas(f, entre)]
 
     if solo_ultima:
         metas = [m for m in metas if m.parent.name in carpetas_de_la_ultima(origen, metas)]
@@ -928,6 +1167,7 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
                     if buzon.m.create(comillas(alternativa))[0] == "OK":
                         nombre = alternativa
                 buzon.m.subscribe(comillas(nombre))
+                existentes[nombre] = delim
             presentes = ya_presentes(buzon, nombre)
             try:
                 marcas = json.loads((meta.parent / "marcas.json").read_text(encoding="utf-8"))
@@ -972,16 +1212,21 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
                     subidos += 1
 
             copia, vistos = [], set()
-            for ficha in indice:
-                if parar and parar():
-                    raise Cancelado()
-                if not intacto(meta.parent, ficha, completa=True):
+            # dos correos iguales que estaban los dos en el servidor son dos correos;
+            # solo se quitan las repeticiones que aporta lo ya borrado de allí
+            try:
+                estaban = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                estaban = set()
+            indice = sorted(indice, key=lambda f: f["clave"] not in estaban)
+            for ficha, bien in intactos(meta.parent, indice, True, parar):
+                if not bien:
                     avance["hechos"] += 1
                     fallos += 1
                     motivos.add("hay archivos dañados en la copia")
                     continue
                 igual = (ficha.get("sha256") or ficha["clave"], ficha.get("fecha"))
-                if igual in vistos:  # el mismo correo anotado dos veces
+                if igual in vistos and ficha["clave"] not in estaban:  # anotado dos veces
                     avance["hechos"] += 1
                     omitidos += 1
                     continue

@@ -2,20 +2,34 @@
 const app = document.getElementById('app');
 const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const miles = n => (n || 0).toLocaleString('es-ES', {useGrouping: 'always'});
+const miles = n => (Number(n) || 0).toLocaleString('es-ES', {useGrouping: 'always'});
 const plural = (n, uno, varios) => `${miles(n)} ${n === 1 ? uno : varios}`;
 const tamano = b => b >= 1e9 ? (b / 1e9).toLocaleString('es-ES', {maximumFractionDigits: 1}) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
 let api, datos = {buzones: [], destino: ''}, sondeo;
 
 // quieto: un refresco solo, que no debe mover a quien está mirando
-function pinta(html, quieto) {
+// para devolver el foco al mismo sitio al repintar
+function senas(e) {
+  if (!e || !app.contains(e)) return '';
+  if (e.id) return '#' + CSS.escape(e.id);
+  const d = [...e.attributes].filter(a => a.name.startsWith('data-') && a.name !== 'data-tip');
+  return d.length ? e.localName + d.map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
+}
+
+function pinta(html, quieto, ancha) {
+  const foco = senas(document.activeElement);
+  const mismo = quieto || /\[data-(ver|tipo|tema)=|^#(agrupa|act-b)$/.test(foco);
   clearTimeout(sondeo);
+  $('lado').inert = false; // solo se bloquea mientras hay un trabajo en pantalla
+  $('tip').hidden = true;
   const arriba = quieto ? app.scrollTop : 0;
-  app.innerHTML = '<div class="pantalla">' + html + '</div>';
+  app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}">${html}</div>`;
   app.scrollTop = arriba;
   ojos(app);
   const h = app.querySelector('h1');
-  if (h && !quieto) { h.tabIndex = -1; h.focus({preventScroll: true}); }
+  const antes = mismo && foco && app.querySelector(foco);
+  if (antes) antes.focus({preventScroll: true});
+  else if (h && !quieto) { h.tabIndex = -1; h.focus({preventScroll: true}); }
 }
 
 const OJO = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path class="raya" d="M4 4l16 16"/></svg>';
@@ -32,7 +46,7 @@ function ojos(donde) {
       campo.type = ver ? 'text' : 'password';
       boton.setAttribute('aria-pressed', ver);
       boton.setAttribute('aria-label', ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña');
-      boton.title = boton.getAttribute('aria-label');
+      boton.dataset.tip = boton.getAttribute('aria-label');
     };
     boton.onclick = () => pon(campo.type === 'password');
     pon(false);
@@ -63,7 +77,7 @@ function fecha(iso) {
   return d.toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: d.getFullYear() === hoy.getFullYear() ? undefined : 'numeric'});
 }
 
-const cuando = b => ({dia: `Cada día, ${b.hora}`, semana: `Lunes, ${b.hora}`, mes: `Día 1, ${b.hora}`}[b.repetir] || 'No');
+const cuando = b => ({dia: `Cada día, ${b.hora}`, semana: `Lunes, ${b.hora}`, mes: `Día 1, ${b.hora}`}[b.repetir] || 'A mano');
 
 // boton: el que confirma; no: el otro, o '' si solo se informa
 function preguntar(titulo, texto, boton, conClave, no = 'Volver') {
@@ -93,66 +107,14 @@ function error(donde, texto, campo) {
   donde.scrollIntoView({block: 'nearest'});
 }
 
-/* ---- Inicio ---- */
-const VOLVER = '<p><button class="volver" data-accion="inicio">‹ Volver</button></p>';
-const estaBien = b => !!(b.ultima && b.ultima.estado === 'bien' && !b.atrasado && !b.falta);
-
-function tarjeta(b) {
-  const u = b.ultima, bien = estaBien(b);
-  const texto = b.copiando ? 'Se está copiando ahora…'
-    : !u ? 'Todavía sin copia'
-    : b.falta ? 'No encontramos la carpeta de la copia'
-    : b.atrasado ? 'Hace demasiado que no se copia'
-    : bien ? 'Copia completa y verificada' : 'La última copia no se completó';
-  const motivo = b.copiando || bien || !u ? ''
-    : b.falta ? 'Conecta el disco donde la guardaste. Si la has movido, quita el buzón en Ajustes y añádelo eligiendo la carpeta nueva.'
-    : b.atrasado ? 'Pulsa «Copiar ahora».'
-    : (u.problemas || [])[0] || 'Se quedó a medias. Pulsa «Terminar copia».';
-  return `<article class="tarjeta buzon">
-    <div class="marco ${bien || b.copiando ? '' : 'mal'}" aria-hidden="true"></div>
-    <div>
-      <h2>${esc(b.correo)}</h2>
-      <p class="estado ${bien || b.copiando ? '' : 'mal'}">${texto}</p>
-      ${motivo ? `<p class="motivo">${esc(motivo)}</p>` : ''}
-      ${motivo && u.estado !== 'bien' ? `<button class="enlace" data-accion="detalles" data-id="${b.id}">Copiar detalles para soporte</button>` : ''}
-      <div class="datos">
-        <span><b>${b.guardados == null ? '—' : miles(b.guardados)}</b>correos guardados</span>
-        <span><b>${esc(fecha(b.ultima_correcta))}</b>última copia correcta</span>
-        <span><b>${esc(cuando(b))}</b>se repite</span>
-      </div>
-      <div class="fila">
-        ${b.copiando ? '' : `<button class="btn ${bien ? '' : 'naranja'}" data-accion="copiar" data-id="${b.id}">${bien || b.atrasado || b.falta ? 'Copiar ahora' : u ? 'Terminar copia' : 'Crear copia'}</button>`}
-        ${u && u.clave_mal ? `<button class="btn claro" data-accion="ajustes" data-id="${b.id}">Cambiar contraseña</button>` : ''}
-        <button class="btn claro" data-accion="restaurar" data-id="${b.id}">Restaurar</button>
-        ${b.guardados != null || u ? `<button class="btn claro" data-accion="buscar" data-id="${b.id}">Buscar correos</button>` : ''}
-        <button class="enlace" data-accion="ajustes" data-id="${b.id}">Ajustes</button>
-        ${u ? `<button class="enlace" data-accion="abrir" data-id="${b.id}">Abrir carpeta</button>
-        <button class="enlace" data-accion="comprobar" data-id="${b.id}">Comprobar copia</button>` : ''}
-      </div>
-      <p class="error" hidden id="e-${b.id}" role="alert" style="margin:12px 0 0"></p>
-    </div>
-  </article>`;
+const quien = (correo, id) => `<p class="quien"${id ? ` id="${id}"` : ''}>${esc(correo)}</p>`;
+function agendaTexto(r) {
+  const partes = [];
+  if (r.contactos != null) partes.push(plural(r.contactos, 'contacto', 'contactos'));
+  if (r.calendarios != null) partes.push(plural(r.calendarios, 'cita', 'citas'));
+  return partes.join(' y ');
 }
-
-async function inicio(quieto) {
-  datos = await api.inicio();
-  const lista = datos.buzones;
-  if (!lista.length) {
-    pinta(`<div class="firma hecha" aria-hidden="true"></div>
-      <h1>Guarda una copia de tu <em>correo</em></h1>
-      <p class="sub">Se queda en tu ordenador. Puedes recuperarla cuando quieras.</p>
-      <div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div>
-      <p class="pie"><button class="enlace" data-accion="restaurar">Ya tengo una copia y quiero restaurarla</button></p>`);
-    return;
-  }
-  const titulo = lista.some(b => b.copiando) ? 'Copiando tu <em>correo</em>'
-    : lista.every(estaBien) ? 'Tu correo, <em>a salvo</em>' : 'Hay algo que <em>revisar</em>';
-  pinta(`<h1>${titulo}</h1>${lista.map(tarjeta).join('')}
-    <div class="fila centro"><button class="btn claro" data-accion="nuevo">Añadir buzón</button>
-      ${lista.length > 1 ? '<button class="btn claro" data-accion="todos">Copiar todos</button>' : ''}
-    <button class="enlace" data-accion="restaurar">Restaurar otra copia</button></div>`, quieto);
-  if (lista.some(b => b.copiando)) sondeo = setTimeout(() => inicio(true), 4000);
-}
+const VOLVER = '<p><button class="icono volver" data-tip="Volver" aria-label="Volver" data-accion="volver"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button></p>';
 
 /* ---- Alta ---- */
 const opcionesRepetir = v => [['no', 'No repetir'], ['dia', 'Cada día'], ['semana', 'Cada semana (lunes)'], ['mes', 'Cada mes (día 1)']]
@@ -163,27 +125,31 @@ let borrador = {};
 const DEL_BORRADOR = ['correo', 'destino', 'repetir', 'hora', 'servidor', 'puerto', 'usuario'];
 
 function nuevo() {
-  pinta(`${VOLVER}<h1>¿Qué buzón <em>copiamos</em>?</h1>
+  seccion('nuevo');
+  vuelta = {vista: 'nuevo'};
+  pinta(`<h1>¿Qué buzón <em>copiamos</em>?</h1>
+    <div class="fila centro pastillas"><button class="btn claro" data-accion="varias">Varias cuentas a la vez</button></div>
     <form class="tarjeta" id="alta" novalidate>
       <label class="campo">Correo<input type="email" id="correo" placeholder="nombre@tuempresa.com" autocomplete="off" spellcheck="false"></label>
       <div class="nota" id="google" hidden><b>Es una cuenta de Google.</b> No uses tu contraseña de siempre:
         <ol><li>Activa la verificación en dos pasos.</li><li>Crea una «contraseña de aplicación».</li><li>Pégala aquí debajo.</li></ol>
         <button type="button" class="enlace" data-enlace="https://support.google.com/accounts/answer/185833?hl=es">Ver cómo se hace</button></div>
-      <p class="nota" id="microsoft" hidden><b>Es una cuenta de Microsoft</b> (Outlook, Hotmail, Microsoft 365). Todavía no podemos copiarla. Prueba con otro buzón.</p>
+      <p class="nota" id="microsoft" hidden><b>Es una cuenta de Microsoft</b> (Outlook, Hotmail, Microsoft 365). Todavía no podemos copiarla. Escríbenos a hola@thebits.net y te ayudamos.</p>
       <label class="campo">Contraseña<input type="password" id="clave" autocomplete="off"></label>
       <label class="campo">Guardar la copia en<span class="pegado"><input type="text" id="destino" value="${esc(datos.destino)}" readonly><button type="button" class="btn claro" id="cambiar">Cambiar</button></span></label>
       <p class="nota" id="nube" hidden><b>Esa carpeta se sube a OneDrive.</b> Tu correo, sin cifrar, acabaría en la nube. Elige otra si no es lo que quieres.</p>
       <label class="check"><input type="checkbox" id="recordar" checked> Recordar la contraseña en este ordenador</label>
+      <label class="campo">¿Cada cuánto?<select id="repetir">${opcionesRepetir('semana')}</select></label>
+      <label class="campo" id="c-hora">A las<input type="time" id="hora" value="09:00"></label>
+      <p class="quieta">Se copian tus carpetas, correos y adjuntos, y los contactos y calendarios si tu servidor los ofrece.</p>
       <p class="error" id="fallo" role="alert" hidden></p>
       <button class="btn naranja ancho" id="crear">Crear copia</button>
       <p class="quieta" id="espera" role="status" hidden>Puede tardar unos minutos. No cierres la ventana.</p>
-      <p class="pie"><button type="button" class="enlace" id="abrir" aria-expanded="false" aria-controls="avanzado">Configuración avanzada: repetir la copia u otro servidor</button></p>
+      <p class="pie"><button type="button" class="enlace" id="abrir" aria-expanded="false" aria-controls="avanzado">Datos del servidor</button></p>
       <div id="avanzado" hidden>
-        <label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('no')}</select></label>
-        <label class="campo" id="c-hora" hidden>A las<input type="time" id="hora" value="09:00"></label>
-        <label class="campo">Servidor de correo<input type="text" id="servidor" placeholder="Automático. Ejemplo: tudominio-com.correoseguro.dinaserver.com" spellcheck="false"></label>
+        <label class="campo">Servidor de correo<input type="text" id="servidor" placeholder="Automático" spellcheck="false"></label>
         <p class="pie sugerencia" hidden><button type="button" class="enlace" id="sugerido" hidden></button></p>
-        <label class="campo">Puerto IMAP (conexión cifrada; lo normal es 993)<input type="text" inputmode="numeric" id="puerto" value="993"></label>
+        <label class="campo">Puerto (normalmente 993)<input type="text" inputmode="numeric" id="puerto" value="993"></label>
         <label class="campo">Usuario, si no es el correo<input type="text" id="usuario" placeholder="Igual que el correo" spellcheck="false"></label>
       </div>
     </form>`);
@@ -218,8 +184,9 @@ function nuevo() {
     const boton = $('crear');
     if (boton.disabled) return;
     enviando = boton.disabled = true; boton.textContent = 'Entrando en tu correo…'; $('fallo').hidden = true;
-    const volver = app.querySelector('[data-accion=inicio]');
-    volver.disabled = true; $('espera').hidden = false;
+    $('lado').inert = true; $('espera').hidden = false;
+    const otras = app.querySelector('[data-accion="varias"]');
+    otras.disabled = true;
     const envio = {correo: $('correo').value, clave: $('clave').value, destino: $('destino').value,
       recordar: $('recordar').checked, repetir: $('repetir').value, hora: $('hora').value,
       servidor: $('servidor').value, puerto: $('puerto').value, usuario: $('usuario').value};
@@ -231,7 +198,7 @@ function nuevo() {
       await copiar(r.id); return;
     }
     enviando = boton.disabled = false; boton.textContent = 'Crear copia';
-    volver.disabled = false; $('espera').hidden = true;
+    $('lado').inert = false; $('espera').hidden = true; otras.disabled = false;
     if (r.avanzado) avanzado(true);
     error($('fallo'), r.error, r.campo);
   };
@@ -240,28 +207,71 @@ function nuevo() {
   nube();
 }
 
+/* ---- Varias cuentas a la vez ---- */
+let cuentas = '';
+function varias(restaurando) {
+  let carpeta = '';
+  seccion(restaurando ? 'recuperar' : 'nuevo');
+  pinta(`${VOLVER}<h1>Varias <em>cuentas</em></h1>
+    <div class="fila centro pastillas"><button class="btn ${restaurando ? 'claro' : ''}" data-accion="varias">Hacer copia</button><button class="btn ${restaurando ? '' : 'claro'}" data-accion="varias-restaurar">Restaurar o migrar</button></div>
+    <form class="tarjeta" id="varias" novalidate autocomplete="off">
+      ${restaurando ? `<div class="campo">Carpeta con las copias<div class="fila"><button type="button" class="btn claro" id="elegir">Elegir carpeta</button></div><small class="quieta" id="elegida">La que tiene dentro una carpeta por dirección.</small></div>` : ''}
+      <label class="campo">${restaurando ? 'Cuentas y contraseñas (vacío: todas, con las guardadas)' : 'Una cuenta por línea: correo y contraseña'}
+        <textarea id="lista" class="secreta" rows="5" spellcheck="false" placeholder="ana@tuempresa.com  su-contraseña"></textarea></label>
+      <label class="check"><input type="checkbox" id="ver"> Ver las contraseñas</label>
+      ${restaurando ? `<label class="campo">Servidor nuevo, solo si cambias de hosting<input type="text" id="servidor" placeholder="mail.tuempresa.com" spellcheck="false"></label>
+        <label class="campo">Qué<select id="que"><option value="todo">Todo lo guardado</option><option value="ultima">Lo que había en la última copia</option></select></label>`
+    : `<label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('semana')}</select></label>
+        <label class="campo">A las<input type="time" id="hora" value="13:00"></label>
+        <p class="quieta">Las contraseñas se guardan en el Administrador de credenciales de Windows, no en un archivo.</p>`}
+      <p class="error" id="fallo" role="alert" hidden></p>
+      <button class="btn naranja ancho" id="empezar">${restaurando ? 'Restaurar' : 'Añadir y copiar'}</button>
+    </form>`);
+  $('lista').value = cuentas;
+  $('lista').oninput = () => { cuentas = $('lista').value; };
+  $('ver').onchange = () => $('lista').classList.toggle('secreta', !$('ver').checked);
+  if (restaurando) $('elegir').onclick = async () => {
+    const elegida = await api.elegir_carpeta(datos.destino);
+    if (elegida) { carpeta = elegida; $('elegida').textContent = elegida; }
+  };
+  $('varias').onsubmit = async e => {
+    e.preventDefault();
+    $('empezar').disabled = true;
+    const r = restaurando
+      ? await api.restaurar_varias({carpeta, lista: $('lista').value, servidor: $('servidor').value, que: $('que').value})
+      : await api.alta_varias({lista: $('lista').value, repetir: $('repetir').value, hora: $('hora').value});
+    if (r.error) { $('empezar').disabled = false; return error($('fallo'), r.error); }
+    $('lista').value = cuentas = '';
+    trabajo();
+  };
+}
+
 /* ---- Trabajo en marcha ---- */
 async function copiar(id) {
   let r = await api.copiar(id);
   if (r.falta_clave) {
     const b = (await api.inicio()).buzones.find(x => x.id === id);
     const clave = await preguntar('Contraseña', `Escribe la de ${b.correo}.`, 'Copiar', true);
-    if (!clave) return inicio();
+    if (!clave) return ficha(id);
     r = await api.copiar(id, clave);
   }
-  if (r.error) { await inicio(); const e = $('e-' + id); if (e) error(e, r.error); return; }
+  if (r.error) { await ficha(id); const e = $('e-' + id); if (e) error(e, r.error); return; }
   trabajo();
 }
 
 async function trabajo() {
-  const t0 = await api.estado_trabajo(), todos = t0.tipo === 'todos', copia = todos || t0.tipo === 'copia', repaso = t0.tipo === 'comprobacion';
-  pinta(`<h1>${repaso ? 'Comprobando tu <em>copia</em>' : copia ? 'Copiando tu <em>correo</em>' : 'Devolviendo tu <em>correo</em>'}</h1>
-    <p class="sub" id="quien">${esc(t0.correo)}</p>
+  const t0 = await api.estado_trabajo();
+  if (t0.tipo === 'liberar') return trabajoLiberar(t0);
+  const varias = t0.tipo === 'restaurar_varias', todos = t0.tipo === 'todos', copia = todos || t0.tipo === 'copia' || t0.tipo === 'archivo', repaso = t0.tipo === 'comprobacion';
+  const otro = {segunda: 'Haciendo la <em>segunda copia</em>', comparar: '<em>Comparando</em> los dos servidores', archivo: 'La copia <em>final</em>'}[t0.tipo];
+  pinta(`<h1>${otro || (repaso ? 'Comprobando tu <em>copia</em>' : copia ? 'Copiando tu <em>correo</em>' : 'Restaurando tu <em>correo</em>')}</h1>
+    ${quien(t0.correo, 'quien')}
     <div class="firma" aria-hidden="true"><div class="relleno" id="relleno"></div></div>
     <p class="cifra"><span id="hechos">0</span> <small id="total"></small></p>
     <p class="haciendo" id="haciendo" aria-live="polite">Preparando…</p>
     <div class="fila centro"><button class="btn claro" id="parar">${repaso ? 'Parar' : 'Cancelar'}</button></div>
-    <p class="quieta">${repaso ? 'Se lee cada archivo guardado. No hace falta internet.' : copia ? 'Si cancelas, la próxima vez sigue donde se quedó.' : 'Si cancelas, lo ya subido se queda y no se repetirá.'}</p>`);
+    <p class="quieta">${t0.tipo === 'segunda' || t0.tipo === 'comparar' ? 'Solo se lee: el correo no se toca.' : repaso ? 'Se lee cada archivo guardado. No hace falta internet.' : copia ? 'Si cancelas, la próxima vez sigue donde se quedó.' : 'Si cancelas, lo ya subido se queda y no se repetirá.'}</p>`);
+  $('lado').inert = true;
   $('parar').onclick = async () => {
     if (await preguntar('¿Paramos?', repaso ? 'No se sabrá si la copia está bien.' : copia ? 'La copia quedará incompleta.' : 'La restauración quedará a medias.', 'Parar', false, 'Seguir')) {
       await api.cancelar();
@@ -271,13 +281,13 @@ async function trabajo() {
   const mira = async () => {
     const t = await api.estado_trabajo();
     if (!$('relleno')) return;
-    if (!t.activo) { if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); return todos ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
+    if (!t.activo) { $('lado').inert = false; if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); return t.tipo === 'segunda' ? resultadoTodos(t) : t.tipo === 'archivo' ? resultadoArchivo(t) : t.tipo === 'comparar' ? (resultadoComparar = t.resultado.comparados || [], migracion()) : todos || varias ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
     $('relleno').style.transform = `scaleY(${t.total ? Math.min(1, t.hechos / t.total) : 0})`;
-    if (todos) $('quien').textContent = t.correo;
+    if (todos || varias || otro) $('quien').textContent = t.correo;
     $('hechos').textContent = miles(t.hechos);
     $('total').textContent = t.total ? 'de ' + miles(t.total) : '';
     const nombre = (t.carpeta || '').replace(/^INBOX$/i, 'Entrada').replace(/^INBOX[./]/i, '');
-    const texto = t.comprobando ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Subiendo'} ${nombre}` : 'Preparando…';
+    const texto = t.segunda ? 'Actualizando la segunda copia…' : t.tipo === 'comparar' ? 'Contando correos…' : t.comprobando ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Restaurando'} ${nombre}` : 'Preparando…';
     if ($('haciendo').textContent !== texto) $('haciendo').textContent = texto;
     sondeo = setTimeout(mira, 300);
   };
@@ -291,42 +301,49 @@ async function resultadoCopia(t) {
   datos = await api.inicio();
   const b = datos.buzones.find(x => x.id === t.id);
   if (r.estado === 'bien') {
-    pinta(`<h1>Copia completa y <em>verificada</em></h1>
+    pinta(`<h1>Copia completa y <em>comprobada</em></h1>
+      ${quien(t.correo)}
       <div class="firma hecha" aria-hidden="true"></div>
-      <p class="sub">${esc(t.correo)}</p>
-      <div class="tres"><div><b>${miles(r.correos)}</b>correos comprobados</div><div><b>${tamano(r.bytes)}</b>en tu ordenador</div><div><b>${esc(b ? cuando(b) : 'No')}</b>se repite</div></div>
+      <div class="tres"><div><b>${miles(r.correos)}</b>correos comprobados</div><div><b>${tamano(r.bytes)}</b>en tu ordenador</div><div><b>${esc(b ? cuando(b) : 'A mano')}</b>cuándo se copia</div></div>
+      <p class="sub">${agendaTexto(r) ? `También ${agendaTexto(r)}.` : 'Este servidor no ofrece contactos ni calendarios: solo se ha copiado el correo.'}</p>
       <div class="fila centro"><button class="btn" data-accion="inicio">Hecho</button><button class="btn claro" data-accion="abrir" data-id="${t.id}">Abrir carpeta</button></div>
       <p class="error" hidden id="e-${t.id}" role="alert"></p>
       ${r.perdidos ? `<p class="nota" style="margin-top:12px">${plural(r.perdidos, 'correo antiguo estaba dañado', 'correos antiguos estaban dañados')} y ya no está en el servidor: no se puede recuperar.</p>` : ''}
-      <p class="quieta" style="overflow-wrap:anywhere">${b ? `Guardada en ${esc(b.carpeta)}. ` : ''}Los archivos no van cifrados: cuida quién usa este ordenador.</p>`);
+      <p class="quieta" style="overflow-wrap:anywhere">La copia no va cifrada: cuida quién usa este ordenador.</p>`);
     return;
   }
   const titulo = r.estado === 'cancelada' ? 'Copia <em>a medias</em>'
     : r.faltan === 1 ? 'Falta <em>1</em> correo' : r.faltan > 0 ? `Faltan <em>${miles(r.faltan)}</em> correos` : 'No se ha podido <em>copiar</em>';
-  pinta(`<h1>${titulo}</h1><p class="sub">${esc(t.correo)}</p>
+  pinta(`<h1>${titulo}</h1>${quien(t.correo)}
     <div class="tarjeta buzon"><div class="marco mal" aria-hidden="true"></div><div>
       ${lista(r.problemas.map(p => `<b>${esc(p)}</b>`))}
       <p style="margin:6px 0 14px">${r.correos ? `${plural(r.correos, 'correo guardado', 'correos guardados')}. ` : ''}Al volver a intentarlo solo se descarga lo que falta.</p>
       <div class="fila"><button class="btn naranja" data-accion="copiar" data-id="${t.id}">Volver a intentar</button>
       ${r.clave_mal ? `<button class="btn claro" data-accion="ajustes" data-id="${t.id}">Cambiar contraseña</button>` : ''}
-      <button class="enlace" data-accion="inicio">Más tarde</button></div>
+      <button class="btn claro" data-accion="inicio">Más tarde</button></div>
     </div></div>`);
 }
 
-function resultadoTodos(t) {
-  const r = t.resultado;
-  pinta(`<h1>${r.estado === 'bien' ? 'Todos <em>copiados</em>' : r.estado === 'cancelada' ? 'Copia <em>parada</em>' : 'Hay algo que <em>revisar</em>'}</h1>
-    <div class="tarjeta">${(r.buzones || []).map(b => `<p><b>${esc(b.correo)}</b><br>${b.estado === 'bien' ? plural(b.correos, 'correo verificado', 'correos verificados') : esc(b.problema || 'Se quedó a medias.')}</p>`).join('')}
-    ${(r.sin_clave || []).map(c => `<p><b>${esc(c)}</b><br>Sin copiar: falta su contraseña.</p>`).join('')}
+async function resultadoTodos(t) {
+  datos = await api.inicio();
+  const r = t.resultado, vuelta = t.tipo === 'restaurar_varias', segunda_ = t.tipo === 'segunda';
+  const arreglar = correo => {
+    const b = datos.buzones.find(x => x.correo === correo);
+    return b ? `<br><button type="button" class="btn claro mini" data-ficha="${b.id}">Arreglar</button>` : '';
+  };
+  pinta(`<h1>${r.estado === 'bien' ? segunda_ ? 'Segunda copia <em>al día</em>' : `Todos <em>${vuelta ? 'restaurados' : 'copiados'}</em>` : r.estado === 'cancelada' ? `${vuelta ? 'Restauración' : 'Copia'} <em>parada</em>` : 'Hay algo que <em>revisar</em>'}</h1>
+    <div class="tarjeta">${(r.buzones || []).map(b => `<p><b>${esc(b.correo)}</b><br>${b.estado === 'bien' ? (segunda_ ? 'Al día.' : vuelta ? plural(b.correos, 'correo restaurado', 'correos restaurados') : plural(b.correos, 'correo comprobado', 'correos comprobados')) : esc(b.problema || 'Se quedó a medias.') + arreglar(b.correo)}</p>`).join('')}
+    ${(r.sin_clave || []).map(c => `<p><b>${esc(c)}</b><br>Sin copiar: falta su contraseña.${arreglar(c)}</p>`).join('')}
     ${(r.problemas || []).map(p => `<p>${esc(p)}</p>`).join('')}</div>
-    <div class="fila centro"><button class="btn" data-accion="inicio">Hecho</button></div>`);
+    <div class="fila centro">${!segunda_ && preferencias.migracion && preferencias.migracion.paso ? '<button class="btn naranja" data-accion="migracion">Seguir con el cambio</button>' : ''}<button class="btn" data-accion="inicio">Hecho</button></div>`);
 }
 
 function resultadoRepaso(t) {
   const r = t.resultado, bien = r.estado === 'bien';
   pinta(`<h1>${bien ? 'Tu copia está <em>bien</em>' : r.estado === 'cancelada' ? 'Comprobación <em>parada</em>' : 'La copia tiene <em>problemas</em>'}</h1>
+    ${quien(t.correo)}
     ${bien ? '<div class="firma hecha" aria-hidden="true"></div>' : ''}
-    <p class="sub">${esc(t.correo)}${r.correos ? ` · ${plural(r.correos, 'correo leído', 'correos leídos')}` : ''}</p>
+    ${r.correos ? `<p class="sub">${plural(r.correos, 'correo leído', 'correos leídos')}</p>` : ''}
     ${r.problemas.length ? `<div class="tarjeta">${lista(r.problemas.map(esc))}<p>Pulsa «Volver a copiar»: recupera lo que siga en el servidor.</p></div>` : ''}
     <div class="fila centro">${r.problemas.length ? `<button class="btn naranja" data-accion="copiar" data-id="${t.id}">Volver a copiar</button>` : ''}
     <button class="btn" data-accion="inicio">Hecho</button></div>`);
@@ -335,10 +352,11 @@ function resultadoRepaso(t) {
 function resultadoRestauracion(t) {
   const r = t.resultado, bien = r.estado === 'bien', nada = bien && !r.subidos;
   pinta(`<h1>${nada ? 'No faltaba <em>nada</em>' : bien ? 'Tu correo ha <em>vuelto</em>' : r.estado === 'cancelada' ? 'Restauración <em>parada</em>' : 'No se ha podido <em>restaurar todo</em>'}</h1>
+    ${quien(t.correo)}
     ${bien ? '<div class="firma hecha" aria-hidden="true"></div>' : ''}
-    <p class="sub">${esc(t.correo)}</p>
-    ${nada ? `<p class="sub">Todo lo de la copia ya está en el buzón. Para algo que borraste hace tiempo, pulsa «Restaurar» y elige «Todo lo guardado».</p>` : ''}
-    ${r.subidos === undefined ? '' : `<div class="tres"><div><b>${miles(r.subidos)}</b>subidos</div><div><b>${miles(r.omitidos)}</b>ya estaban</div><div><b>${miles(r.fallos)}</b>fallos</div></div>`}
+    ${nada ? `<p class="sub">Todo lo de la copia ya está en el buzón. Para algo que borraste hace tiempo, pulsa «Recuperar» y elige «Todo lo guardado».</p>` : ''}
+    ${r.subidos === undefined ? '' : `<div class="tres"><div><b>${miles(r.subidos)}</b>restaurados</div><div><b>${miles(r.omitidos)}</b>ya estaban</div><div><b>${miles(r.fallos)}</b>fallos</div></div>`}
+    ${agendaTexto(r) ? `<p class="sub">También ${agendaTexto(r)}.</p>` : ''}
     ${(r.problemas || []).length ? `<div class="tarjeta">${lista(r.problemas.map(esc))}<p>Puedes repetirlo: no se duplica nada.</p></div>` : ''}
     <div class="fila centro">${bien ? '' : '<button class="btn naranja" data-accion="reintentar">Volver a intentar</button>'}
     <button class="btn ${bien ? '' : 'claro'}" data-accion="inicio">Hecho</button></div>`);
@@ -348,6 +366,7 @@ function resultadoRestauracion(t) {
 let intento = null; // lo último que se pidió, para repetirlo sin rellenar nada
 async function restaurar(id, previo) {
   datos = await api.inicio();
+  seccion('recuperar');
   const e = previo || {origen: id || (datos.buzones[0] || {}).id || '', correo: '', clave: '', que: 'ultima', servidor: '', otra: null};
   if (!previo) e.correo = (datos.buzones.find(b => b.id === e.origen) || {}).correo || '';
   let otraClave = !!e.otraClave;
@@ -355,34 +374,41 @@ async function restaurar(id, previo) {
   const conocido = () => datos.buzones.find(b => b.correo === $('correo').value.trim().toLowerCase() && b.tiene_clave
     && ['', b.servidor].includes($('servidor').value.trim()));
   const guardado = () => !otraClave && conocido();
-  pinta(`${VOLVER}<h1>Recupera tu <em>correo</em></h1>
+  pinta(`${VOLVER}<h1>Restaura tu <em>correo</em></h1>
     <form class="tarjeta" id="devolver" novalidate>
+      ${!datos.buzones.length && !e.otra ? '<div class="campo">Tu copia<div class="fila"><button type="button" class="btn claro" id="buscar">Elegir la carpeta de tu copia</button></div></div>' : ''}
       <label class="campo" id="c-origen">Qué copia<select id="origen">
         ${datos.buzones.map(b => `<option value="${b.id}">${esc(b.correo)}</option>`).join('')}
         ${e.otra ? `<option value="otra">${esc(e.otra.carpeta)}</option>` : ''}
       </select></label>
-      <label class="campo">Buzón de destino<input type="email" id="correo" value="${esc(e.correo)}" spellcheck="false" autocomplete="off"></label>
+      <label class="campo">¿A qué buzón?<input type="email" id="correo" value="${esc(e.correo)}" spellcheck="false" autocomplete="off"></label>
       <p class="nota" id="distinto" hidden><b>Es un buzón distinto</b> al de la copia. Comprueba que es el que quieres.</p>
-      <p class="pie" id="p-otra" style="margin:-6px 0 12px" hidden><button type="button" class="enlace" id="otra-clave">La contraseña del destino ha cambiado</button></p>
-      <label class="campo" id="c-clave">Contraseña del destino<input type="password" id="clave" value="${esc(e.clave)}" autocomplete="off"></label>
+      <p class="pie" id="p-otra" style="margin:-6px 0 12px" hidden><button type="button" class="enlace" id="otra-clave">Usar otra contraseña</button></p>
+      <label class="campo" id="c-clave">Contraseña de ese buzón<input type="password" id="clave" value="${esc(e.clave)}" autocomplete="off"></label>
       ${e.solo ? `<p class="nota"><b>${plural(e.cuantos, 'correo elegido', 'correos elegidos')}</b> en la búsqueda. Vuelven a su carpeta.</p>` : ''}
       <fieldset class="opciones" ${e.solo ? 'hidden' : ''}><legend>Qué restaurar</legend>
         <label><input type="radio" name="que" value="ultima"><b>Como estaba</b>en la última copia</label>
         <label><input type="radio" name="que" value="todo"><b>Todo lo guardado</b>también lo que borraste</label>
       </fieldset>
       <p class="nota" id="ojo" hidden>Volverán correos borrados, spam incluido, y alguno puede salir en dos carpetas.</p>
-      <details style="margin-bottom:14px"><summary class="enlace">${e.solo ? 'Otro servidor' : 'Otro servidor u otra carpeta'}</summary>
-      <p class="pie" style="margin:4px 0 12px" ${e.solo ? 'hidden' : ''}><button type="button" class="enlace" id="buscar">Abrir la carpeta de otra copia</button></p>
-        <label class="campo">Servidor de correo del destino<input type="text" id="servidor" value="${esc(e.servidor)}" placeholder="Automático. Ejemplo: tudominio-com.correoseguro.dinaserver.com" spellcheck="false"></label>
+      <details style="margin-bottom:10px" id="d-elegir" ${e.solo ? 'hidden' : ''}><summary class="enlace">Carpetas y fechas</summary>
+        <div class="par"><label class="campo">Desde<input type="date" id="desde" value="${esc(e.desde || '')}"></label>
+        <label class="campo">Hasta<input type="date" id="hasta" value="${esc(e.hasta || '')}"></label></div>
+        <div class="cabecera"><b>Carpetas</b><button type="button" class="enlace" id="r-todas">Marcar todas</button></div>
+        <ul class="filas" id="r-filas"></ul></details>
+      <details style="margin-bottom:14px"><summary class="enlace">${e.solo ? 'Otro servidor' : 'Otra copia o servidor'}</summary>
+      ${datos.buzones.length || e.otra ? `<p class="pie" style="margin:4px 0 12px" ${e.solo ? 'hidden' : ''}><button type="button" class="enlace" id="buscar">Elegir otra carpeta</button></p>` : ''}
+        <label class="campo">Servidor de correo del destino<input type="text" id="servidor" value="${esc(e.servidor)}" placeholder="Automático" spellcheck="false"></label>
         <p class="pie sugerencia" hidden><button type="button" class="enlace" id="sugerido" hidden></button></p></details>
       <p class="error" id="fallo" role="alert" hidden></p>
       <button class="btn naranja ancho">Continuar</button>
     </form>`);
   const f = $('devolver');
-  if (!datos.buzones.length && !e.otra) $('origen').innerHTML = '<option value="">Elige la carpeta de tu copia</option>';
-  else $('origen').value = e.origen;
+  const sinCopia = !datos.buzones.length && !e.otra;
+  if (!sinCopia) $('origen').value = e.origen;
+  $('d-elegir').hidden = !!e.solo || sinCopia;
   f.que.value = e.que;
-  $('c-origen').hidden = !!e.solo || (datos.buzones.length === 1 && !e.otra); // una sola copia: nada que elegir
+  $('c-origen').hidden = !!e.solo || sinCopia || (datos.buzones.length === 1 && !e.otra); // una sola copia: nada que elegir
   const correoDeLaCopia = () => e.origen === 'otra' ? e.otra.correo : (datos.buzones.find(b => b.id === e.origen) || {}).correo;
   const revisa = () => {
     $('ojo').hidden = !!e.solo || f.que.value !== 'todo';
@@ -391,11 +417,34 @@ async function restaurar(id, previo) {
     $('c-clave').hidden = !!guardado();
     $('p-otra').hidden = !guardado();
   };
+  // qué carpetas y fechas: por defecto, todo
+  let plan = null, fuera = new Set(e.fuera || []);
+  const entre = () => [$('desde').value ? segundos(new Date($('desde').value + 'T00:00:00')) : null,
+    $('hasta').value ? segundos(new Date($('hasta').value + 'T00:00:00')) + 86400 : null];
+  const dentro = m => { const [a, z] = entre(); return (a === null && z === null) || (m[0] !== null && (a === null || m[0] >= a) && (z === null || m[0] < z)); };
+  const cuantosDe = c => c.correos.filter(m => (f.que.value === 'todo' || m[1]) && dentro(m)).length;
+  const pintaCarpetas = () => {
+    if (!plan || !$('r-filas')) return;
+    $('r-filas').innerHTML = plan.map((c, i) => `<li><label class="check"><input type="checkbox" data-r="${i}" ${fuera.has(c.dir) ? '' : 'checked'}><span>${esc(c.nombre)}</span><small>${miles(cuantosDe(c))}</small></label></li>`).join('');
+  };
+  const cargaPlan = async () => {
+    const b = datos.buzones.find(x => x.id === $('origen').value);
+    const carpeta = $('origen').value === 'otra' ? e.otra.carpeta : b && b.carpeta;
+    plan = null;
+    if (!carpeta || e.solo) return;
+    const r = await api.restaurar_plan(carpeta);
+    if (!r.error) { plan = r.carpetas; pintaCarpetas(); }
+  };
+  $('d-elegir').ontoggle = () => { if ($('d-elegir').open && !plan) cargaPlan(); };
+  $('r-filas').onchange = ev => { const c = plan[ev.target.dataset.r]; ev.target.checked ? fuera.delete(c.dir) : fuera.add(c.dir); };
+  $('r-todas').onclick = () => { fuera = new Set(); pintaCarpetas(); };
+  if (e.desde || e.hasta || fuera.size) { $('d-elegir').open = true; cargaPlan(); }
+  f.addEventListener('input', ev => { if (ev.target.matches('#desde, #hasta, [name=que]')) pintaCarpetas(); });
   f.oninput = () => { sugerir($('sugerido'), $('correo').value); revisa(); };
   $('sugerido').onclick = () => { $('servidor').value = $('sugerido').dataset.servidor; revisa(); };
   sugerir($('sugerido'), $('correo').value);
   $('otra-clave').onclick = () => { otraClave = true; revisa(); $('clave').focus(); };
-  $('origen').onchange = () => { e.origen = $('origen').value; $('correo').value = correoDeLaCopia() || ''; $('clave').value = ''; revisa(); };
+  $('origen').onchange = () => { plan = null; fuera = new Set(); $('d-elegir').open = false; e.origen = $('origen').value; $('correo').value = correoDeLaCopia() || ''; $('clave').value = ''; revisa(); };
   // la contraseña escrita es de un buzón: si cambia el destino, se borra
   $('correo').onchange = () => { $('clave').value = ''; otraClave = false; revisa(); };
   $('buscar').onclick = async () => {
@@ -409,7 +458,8 @@ async function restaurar(id, previo) {
   f.onsubmit = async ev => {
     ev.preventDefault();
     Object.assign(e, {origen: $('origen').value, correo: $('correo').value.trim(), clave: guardado() ? '' : $('clave').value,
-      que: f.que.value, servidor: $('servidor').value.trim(), otraClave});
+      que: f.que.value, servidor: $('servidor').value.trim(), otraClave,
+      desde: $('desde').value, hasta: $('hasta').value, fuera: [...fuera]});
     const b = datos.buzones.find(x => x.id === e.origen);
     const carpeta = e.origen === 'otra' ? e.otra.carpeta : b && b.carpeta;
     if (!carpeta) return error($('fallo'), 'Elige qué copia quieres restaurar.');
@@ -418,9 +468,19 @@ async function restaurar(id, previo) {
     const m = await api.mirar_copia(carpeta);
     if (m.error) return error($('fallo'), m.error);
     const todo = e.que === 'todo' || !m.hay_ultima;
+    let solo = e.solo, cuantos = e.solo ? e.cuantos : todo ? m.todo : m.ultima, desde = null, hasta = null;
+    if (!e.solo && (e.desde || e.hasta || fuera.size)) {
+      if (!plan) await cargaPlan();
+      if (!plan) return error($('fallo'), 'No se han podido leer las carpetas de la copia.');
+      [desde, hasta] = entre();
+      const elegidas = plan.filter(c => !fuera.has(c.dir));
+      cuantos = elegidas.reduce((s, c) => s + cuantosDe(c), 0);
+      if (!cuantos) return error($('fallo'), 'Con esas carpetas y fechas no hay nada que restaurar.');
+      if (fuera.size) solo = elegidas.map(c => ({dir: c.dir}));
+    }
     const otroBuzon = correoDeLaCopia() && e.correo.toLowerCase() !== correoDeLaCopia();
-    pinta(`<h1>¿Lo <em>subimos</em>?</h1>
-      <div class="tarjeta" style="text-align:center"><p class="cifra">${miles(e.solo ? e.cuantos : todo ? m.todo : m.ultima)}</p><p>${e.solo && e.cuantos === 1 ? 'correo' : 'correos'} a</p>
+    pinta(`<h1>¿Lo <em>restauramos</em>?</h1>
+      <div class="tarjeta" style="text-align:center"><p class="cifra">${miles(cuantos)}</p><p>${cuantos === 1 ? 'correo' : 'correos'} a</p>
       <p style="font-size:1.25rem;font-weight:600;overflow-wrap:anywhere">${esc(e.correo)}</p>
       ${otroBuzon ? `<p class="nota" style="margin-top:12px"><b>Ojo:</b> no es el buzón de la copia (${esc(correoDeLaCopia())}).</p>` : ''}
       ${!e.solo && e.que === 'ultima' && !m.hay_ultima ? '<p class="nota" style="margin-top:12px">Esta copia es antigua: solo se puede restaurar todo lo guardado.</p>' : ''}
@@ -431,7 +491,7 @@ async function restaurar(id, previo) {
     $('si').onclick = async () => {
       $('si').disabled = true;
       intento = {...e};
-      const r = await api.restaurar({carpeta, correo: e.correo, clave: e.clave, que: todo ? 'todo' : 'ultima', servidor: e.servidor, solo: e.solo});
+      const r = await api.restaurar({carpeta, correo: e.correo, clave: e.clave, que: todo ? 'todo' : 'ultima', servidor: e.servidor, solo, desde, hasta});
       if (r.error) { $('si').disabled = false; return error($('fallo'), r.error); }
       trabajo();
     };
@@ -445,9 +505,12 @@ async function explorar(id) {
   datos = await api.inicio();
   const b = datos.buzones.find(x => x.id === id);
   if (!b) return inicio();
+  seccion('buscar');
   if (!hallazgo || hallazgo.id !== id) hallazgo = {id, texto: '', dir: '', borrados: false, marcados: new Set()};
   const h = hallazgo;
-  pinta(`${VOLVER}<h1>Busca en tu <em>copia</em></h1><p class="sub">${esc(b.correo)}</p>
+  if (vuelta.vista !== 'explorar') h.desde = vuelta;
+  vuelta = h.desde || {vista: 'inicio'};
+  pinta(`${VOLVER}<h1>Busca en tu <em>copia</em></h1>${quien(b.correo)}
     <div class="tarjeta">
       <label class="campo">Buscar<input type="search" id="texto" value="${esc(h.texto)}" placeholder="Persona, dirección o asunto" autocomplete="off" spellcheck="false"></label>
       <label class="campo">Carpeta<select id="dir"><option value="">Todas las carpetas</option></select></label>
@@ -463,7 +526,7 @@ async function explorar(id) {
     $('barra').hidden = !h.marcados.size;
     $('marcados').textContent = plural(h.marcados.size, 'correo marcado', 'correos marcados');
   };
-  const restaurarEstos = (solo, cuantos) => restaurar(null, {origen: b.id, correo: b.correo, clave: '', que: 'todo', servidor: '', otra: null, solo, cuantos});
+  const restaurarEstos = (solo, cuantos) => (vuelta = {vista: 'explorar', id: b.id}) && restaurar(null, {origen: b.id, correo: b.correo, clave: '', que: 'todo', servidor: '', otra: null, solo, cuantos});
   const busca = async () => {
     const mio = ++turno;
     const r = await api.buscar({carpeta: b.carpeta, texto: h.texto, dir: h.dir, borrados: h.borrados});
@@ -504,52 +567,21 @@ async function abrirCorreo(b, m) {
   $('v-texto').textContent = c.texto || '(sin texto)';
   $('v-fallo').hidden = true;
   $('v-abrir').onclick = async () => { const r = await api.abrir_correo(quien); if (r.error) error($('v-fallo'), r.error); };
-  $('v-restaurar').onclick = () => { $('dlg-correo').close(); restaurar(null, {origen: b.id, correo: b.correo, clave: '', que: 'todo', servidor: '', otra: null, solo: [{dir: m.dir, clave: m.clave}], cuantos: 1}); };
+  $('v-restaurar').onclick = () => { $('dlg-correo').close(); vuelta = {vista: 'explorar', id: b.id}; restaurar(null, {origen: b.id, correo: b.correo, clave: '', que: 'todo', servidor: '', otra: null, solo: [{dir: m.dir, clave: m.clave}], cuantos: 1}); };
   $('dlg-correo').showModal();
 }
 
-async function detalles(id, boton) {
-  const b = datos.buzones.find(x => x.id === id), u = b.ultima || {};
-  const texto = [`Copia de correo ${datos.version || ''}`, `Buzón: ${b.correo}`, `Servidor: ${b.servidor}:${b.puerto || 993}`,
-    `Último intento: ${u.fecha || '—'} (${u.estado || '—'})`, ...(u.problemas || [])].join('\n');
-  try { await navigator.clipboard.writeText(texto); boton.textContent = 'Detalles copiados'; }
-  catch { boton.textContent = 'No se han podido copiar'; }
+/* ---- Historial ---- */
+function textoSuceso(s) {
+  const mal = s.estado !== 'bien';
+  return s.tipo === 'copia' ? (mal ? (s.estado === 'cancelada' ? 'Copia parada' : 'Copia incompleta') : `Copia correcta · ${plural(s.correos, 'correo', 'correos')}${s.contactos != null || s.citas != null ? ', ' + agendaTexto({contactos: s.contactos, calendarios: s.citas}) : ''}`)
+    : s.tipo === 'comprobacion' ? (mal ? 'Comprobación con problemas' : `Copia comprobada · ${plural(s.correos, 'correo', 'correos')}`)
+    : s.tipo === 'restauracion' ? `${plural(s.subidos, 'correo restaurado', 'correos restaurados')} en ${s.destino}${s.fallos ? ` · ${plural(s.fallos, 'fallo', 'fallos')}` : ''}`
+    : `${s.automatica ? 'Limpieza automática: ' : ''}${plural(s.borrados, 'correo borrado', 'correos borrados')} del servidor · ${s.borrados ? tamano(s.bytes) : '0 MB'}`;
 }
-
-/* ---- Ajustes ---- */
-async function ajustes(id) {
-  datos = await api.inicio();
-  const b = datos.buzones.find(x => x.id === id);
-  if (!b) return inicio();
-  pinta(`${VOLVER}<h1>Ajustes del <em>buzón</em></h1><p class="sub">${esc(b.correo)}</p>
-    <form class="tarjeta" id="ajustes" novalidate>
-      <label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir(b.repetir)}</select></label>
-      <label class="campo" id="c-hora">A las<input type="time" id="hora" value="${esc(b.hora)}"></label>
-      <label class="campo">Contraseña nueva, solo si ha cambiado<input type="password" id="clave" autocomplete="off"></label>
-      <label class="check"><input type="checkbox" id="recordar" ${b.recordar ? 'checked' : ''}> Recordar la contraseña en este ordenador</label>
-      <p class="quieta" style="margin-bottom:14px">Guarda en ${esc(b.carpeta)}<br>Servidor: ${esc(b.servidor)}</p>
-      <p class="error" id="fallo" role="alert" hidden></p>
-      <button class="btn naranja ancho" id="guardar">Guardar</button>
-    </form>
-    <p class="aparte"><button class="btn peligro" id="quitar">Quitar este buzón</button></p>`);
-  const hora = () => $('c-hora').hidden = $('repetir').value === 'no';
-  $('repetir').onchange = hora; hora();
-  $('ajustes').onsubmit = async e => {
-    e.preventDefault();
-    $('guardar').disabled = true;
-    $('guardar').textContent = $('clave').value ? 'Comprobando la contraseña…' : 'Guardando…';
-    const r = await api.ajustes(id, {repetir: $('repetir').value, hora: $('hora').value, clave: $('clave').value, recordar: $('recordar').checked});
-    if (r.error) { $('guardar').disabled = false; $('guardar').textContent = 'Guardar'; return error($('fallo'), r.error); }
-    await inicio();
-    const aviso = $('e-' + id);
-    if (aviso) { aviso.className = 'quieta'; aviso.textContent = 'Ajustes guardados.'; aviso.hidden = false; }
-  };
-  $('quitar').onclick = async () => {
-    if (!await preguntar('¿Quitar este buzón?', 'Se olvida su contraseña y deja de repetirse. Las copias guardadas no se borran.', 'Quitar')) return;
-    const r = await api.quitar(id);
-    if (r.error) return error($('fallo'), r.error);
-    inicio();
-  };
+function suceso(s) {
+  const mal = s.estado !== 'bien';
+  return `<li class="${mal ? 'mal' : ''}"><div><b>${esc(textoSuceso(s))}</b>${mal && s.problema ? `<span>${esc(s.problema)}</span>` : ''}<small>${esc(fecha(s.fecha))}</small></div></li>`;
 }
 
 document.addEventListener('click', async e => {
@@ -559,13 +591,20 @@ document.addEventListener('click', async e => {
   if ('cerrar' in b.dataset) b.closest('dialog').close();
   if (enlace) api.abrir_enlace(enlace);
   if (accion === 'inicio') inicio();
+  else if (accion === 'volver') volver();
+  else if (accion === 'buzones') buzones(false, b.dataset.filtro || '');
+  else if (accion === 'actividad') actividad();
   else if (accion === 'nuevo') nuevo();
+  else if (accion === 'varias') varias(false);
+  else if (accion === 'varias-restaurar') varias(true);
   else if (accion === 'copiar') { b.disabled = true; copiar(id); }
   else if (accion === 'restaurar') restaurar(id);
-  else if (accion === 'reintentar') restaurar(null, intento || undefined);
-  else if (accion === 'ajustes') ajustes(id);
+  else if (accion === 'reintentar' && intento && intento.devolver) {
+    const r = await api.devolver(intento.devolver);
+    if (r.error) ficha(intento.devolver, r.error); else trabajo();
+  } else if (accion === 'reintentar') restaurar(null, intento || undefined);
+  else if (accion === 'liberar') { b.disabled = true; liberarEspacio(id); }
   else if (accion === 'buscar') explorar(id);
-  else if (accion === 'detalles') detalles(id, b);
   else if (accion === 'todos') { b.disabled = true; const r = await api.copiar_todos(); if (r.error) { b.disabled = false; b.textContent = r.error; } else trabajo(); }
   else if (accion === 'comprobar') {
     const r = await api.comprobar(id);
@@ -575,17 +614,8 @@ document.addEventListener('click', async e => {
 });
 
 ojos($('dlg-pregunta'));
-$('ayuda').onclick = () => { $('version').textContent = datos.version || ''; $('e-registro').textContent = ''; $('dlg-ayuda').showModal(); };
-$('registro').onclick = async () => { if (api) $('e-registro').textContent = (await api.abrir_registro()).error || ''; };
 // soltar un enlace o un archivo sobre la ventana no debe cambiar de página
 for (const tipo of ['dragover', 'drop']) document.addEventListener(tipo, e => e.preventDefault());
-$('escribir').onclick = () => api && api.abrir_enlace('mailto:hola@thebits.net');
-$('copiar-correo').onclick = async () => {
-  try { await navigator.clipboard.writeText('hola@thebits.net'); $('copiar-correo').textContent = 'Copiada'; }
-  catch { getSelection().selectAllChildren(document.querySelector('.correo-ayuda')); $('copiar-correo').textContent = 'Pulsa Ctrl+C'; }
-};
-
-$('opinar').onclick = () => $('dlg-opinion').showModal();
 $('enviar-opinion').onclick = async () => {
   if (!api) return;
   const r = await api.enviar_opinion($('i-opinion').value);
@@ -602,14 +632,3 @@ window.addEventListener('unhandledrejection', () => {
   pinta(`<h1>Algo ha <em>fallado</em></h1><p class="sub">Tus copias siguen en su sitio.</p>
     <div class="fila centro"><button class="btn" data-accion="inicio">Volver al inicio</button></div>`);
 });
-
-let arrancado = false;
-async function arrancar() {
-  if (arrancado || !window.pywebview || !window.pywebview.api || !window.pywebview.api.inicio) return;
-  arrancado = true;
-  api = window.pywebview.api;
-  const t = await api.estado_trabajo();
-  if (t.activo) trabajo(); else inicio();
-}
-window.addEventListener('pywebviewready', arrancar);
-arrancar();
