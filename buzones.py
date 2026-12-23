@@ -15,7 +15,7 @@ from pathlib import Path
 
 import copia_correo as cc
 
-SERVIDOR_THEBITS = "lemon-cat.correoseguro.dinaserver.com"
+SERVIDOR_THEBITS = "thebits-net.correoseguro.dinaserver.com"
 PUERTO = 993
 PERIODOS = {"dia": timedelta(days=1), "semana": timedelta(days=7), "mes": timedelta(days=31)}
 GOOGLE = ("gmail.com", "googlemail.com")
