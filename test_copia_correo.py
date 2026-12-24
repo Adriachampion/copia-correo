@@ -4,6 +4,7 @@ import imaplib
 import re
 import shutil
 import socketserver
+import ssl
 import tempfile
 import threading
 import unittest
@@ -257,7 +258,7 @@ class Pruebas(unittest.TestCase):
         entrada.append((correo(9), "", FECHA))
         abiertas, resumen = self.repetir()
         self.assertEqual((2, 1), (abiertas, resumen["carpetas"][0]["nuevos"]))  # la sesión y la de bajar
-        del entrada[0]
+        entrada[0] = None
         self.assertEqual(1, self.repetir()[0])
         self.assertEqual(0, self.repetir()[0])
 
@@ -290,6 +291,19 @@ class Pruebas(unittest.TestCase):
         cuerpo, flags, fecha = nuevo.carpetas["INBOX.Env&AO0-os"][0]
         self.assertEqual((correo(3), "\\Seen", FECHA), (cuerpo, flags, fecha))
 
+    def test_restaurar_sin_fecha_ni_identificador_no_duplica(self):
+        cuerpo = b"Date: Tue, 03 Mar 2020 09:00:00 +0100\r\nSubject: sin ficha\r\n\r\nHola\r\n"
+        self.origen.carpetas["INBOX"] = [(cuerpo, "", FECHA)]
+        self.copiar()
+        for ruta in self.tmp.rglob("indice.jsonl"):
+            ruta.write_text(ruta.read_text(encoding="utf-8").replace(FECHA, ""), encoding="utf-8")
+        nuevo = self.servidor({"INBOX": []})
+        for _ in range(2):
+            cc.restaurar_buzon(self.buzon(nuevo), self.tmp / "a@b.c", aviso=lambda t: None)
+        self.assertEqual(1, sum(c == cuerpo for c, _, _ in nuevo.carpetas["INBOX"]))
+        fecha = next(f for c, _, f in nuevo.carpetas["INBOX"] if c == cuerpo)
+        self.assertEqual(cc.instante("03-Mar-2020 09:00:00 +0100"), cc.instante(fecha))
+
     def test_clave_guardada_evita_preguntar(self):
         datos = ("prueba.invalid", "copia-correo-test@prueba.invalid")
         self.addCleanup(almacen.borrar, *datos)
@@ -317,6 +331,25 @@ class Pruebas(unittest.TestCase):
         self.assertNotEqual(leidas.leer("s", "a@b.c"), leidas.leer("s", "d@b.c"))
         with self.assertRaises(FileExistsError):
             cc.generar_claves(["a@b.c"], bloc)
+
+
+class Cifrado(unittest.TestCase):
+    def test_en_el_143_cifra_antes_de_identificarse(self):
+        error = imaplib.IMAP4.error
+        with mock.patch.object(cc.imaplib, "IMAP4") as sin_cifrar:
+            sin_cifrar.error = error
+            sesion = cc.conectar("mail.ejemplo.es", 143)
+        sesion.starttls.assert_called_once()
+        self.assertTrue(sesion.starttls.call_args[0][0].check_hostname)
+
+    def test_sin_starttls_no_se_sigue(self):
+        error = imaplib.IMAP4.error
+        with mock.patch.object(cc.imaplib, "IMAP4") as sin_cifrar:
+            sin_cifrar.error = error
+            sin_cifrar.return_value.starttls.side_effect = error("no")
+            with self.assertRaises(ssl.SSLError):
+                cc.conectar("mail.ejemplo.es", 143)
+        sin_cifrar.return_value.shutdown.assert_called_once()
 
 
 class Fechas(unittest.TestCase):

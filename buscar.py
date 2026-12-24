@@ -164,6 +164,22 @@ def _esta_dentro(ruta, huella, cabecera, palabras):
     return all(p in todo for p in palabras)
 
 
+_ADJUNTOS = {}  # (ruta, sha256) -> si lleva adjuntos
+
+
+def _lleva_adjuntos(ruta, huella):
+    visto = _ADJUNTOS.get((str(ruta), huella))
+    if visto is None:
+        try:
+            crudo = ruta.read_bytes()
+            # sin varias partes ni «attachment» no hace falta desmontarlo
+            visto = bool((b"ultipart" in crudo or b"ttachment" in crudo) and _texto_de(crudo)[1])
+        except Exception:  # un correo roto no para la búsqueda
+            return False
+        _ADJUNTOS[(str(ruta), huella)] = visto
+    return visto
+
+
 _A_LA_BASURA = re.compile(r"(?i)(^|[./])(trash|papelera|deleted( items| messages)?|elementos eliminados|junk|spam)$")
 
 
@@ -234,16 +250,16 @@ def _leer_carpetas(origen):
 
 
 def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=False,
-           vigente=lambda: True):
+           vigente=lambda: True, adjuntos=False, anio=0):
     """Los correos cuyo remitente, destinatario o asunto (y, con «dentro», también el
     texto) tienen todas las palabras. «vigente» deja abandonar una búsqueda vieja."""
     with ThreadPoolExecutor(16) as hilos:  # abrir es lo lento: el antivirus mira cada archivo
-        return _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos)
+        return _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, adjuntos, anio)
 
 
-def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
+def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, adjuntos, anio):
     palabras = _plano(texto).split()
-    hallados, carpetas, borrados_vistos = [], [], set()
+    hallados, carpetas, borrados_vistos, anios = [], [], set(), set()
     for meta, indice, mirar, estan in _leer_carpetas(origen):
         directorio, nombre = meta.parent.name, nombre_de_carpeta(meta)
         carpetas.append({"id": directorio, "nombre": nombre, "n": len(mirar)})
@@ -261,6 +277,10 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
             mirar = unicos
         if borrados:
             mirar = [m for m in mirar if m[2]]
+        de_cada = {k: time.localtime(f["_cuando"]).tm_year if f["_cuando"] > 0 else 0 for k, f, _ in mirar}
+        anios |= set(de_cada.values()) - {0}
+        if anio:
+            mirar = [m for m in mirar if de_cada[m[0]] == anio]
         if not vigente():
             break
         cabeceras = _de_la_carpeta(meta.parent, mirar, hilos)
@@ -281,7 +301,10 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
                             tramo)
             hallados += [h for h, si in zip(tramo, hay) if si]
     hallados.sort(key=lambda h: h[0], reverse=True)
-    return {"total": len(hallados), "carpetas": carpetas, "correos": [
+    if adjuntos:
+        llevan = hilos.map(lambda h: _lleva_adjuntos(origen / h[1] / f"{h[3]}.eml", h[6]), hallados)
+        hallados = [h for h, si in zip(hallados, llevan) if si]
+    return {"total": len(hallados), "anios": sorted(anios, reverse=True), "carpetas": carpetas, "correos": [
         {"dir": directorio, "carpeta": nombre, "clave": clave, "borrado": borrado,
          "fecha": datetime.fromtimestamp(momento).isoformat(timespec="minutes") if momento > 0 else "",
          "de": datos["de"], "asunto": datos["asunto"]}

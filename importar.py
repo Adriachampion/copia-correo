@@ -158,7 +158,7 @@ def mensaje_de_pst(m, faltan=None):
     nuevo = EmailMessage(policy=email.policy.SMTP)
     original = email.message_from_string(_texto(_leer(m, "transport_headers")),
                                          policy=email.policy.compat32)
-    for campo in ("From", "To", "Cc", "Date", "Subject", "Message-ID", "Reply-To", "In-Reply-To",
+    for campo in ("From", "To", "Cc", "Bcc", "Date", "Subject", "Message-ID", "Reply-To", "In-Reply-To",
                   "References"):
         if original[campo]:
             try:
@@ -222,7 +222,7 @@ def mensaje_de_pst(m, faltan=None):
 def _es_correo(mensaje):
     """Contactos, citas y tareas también son «mensajes» para Outlook."""
     clase = _limpio(_propiedad(mensaje, 0x001A)).upper()
-    return not clase or clase.startswith(("IPM.NOTE", "REPORT", "IPM.SCHEDULE"))
+    return not clase or clase.startswith(("IPM.NOTE", "IPM.POST", "REPORT", "IPM.SCHEDULE"))
 
 
 def _ilegible():
@@ -255,7 +255,7 @@ def de_pst(ruta, faltan=None):
                 continue
             if _es_correo(mensaje):
                 yield camino or ["Outlook"], lambda m=mensaje: mensaje_de_pst(m, faltan)
-        if nivel >= 20:
+        if nivel >= 100:
             return
         try:
             hijas = carpeta.number_of_sub_folders

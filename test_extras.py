@@ -106,7 +106,7 @@ class Avisos(Con):
 class Plazo(Con):
     def test_por_defecto_no_se_quita_nada_y_con_plazo_solo_lo_vencido(self):
         self.copiar()
-        del self.servidor.carpetas["INBOX"][0]
+        self.servidor.carpetas["INBOX"][0] = None
         self.copiar()
         self.assertEqual(130, self.archivos())
         idos = next(self.carpeta.glob("*/idos.json"))
@@ -123,7 +123,7 @@ class Plazo(Con):
 
     def vencer(self):
         """Un correo que ya no está en el buzón desde hace más que el plazo."""
-        del self.servidor.carpetas["INBOX"][0]
+        self.servidor.carpetas["INBOX"][0] = None
         self.copiar()
         idos = next(self.carpeta.glob("*/idos.json"))
         clave = next(iter(json.loads(idos.read_text())))
@@ -136,7 +136,7 @@ class Plazo(Con):
         self.copiar()
         self.assertEqual(130, self.archivos())
         self.assertEqual(1, self.buzon()["por_vencer"]["correos"])
-        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id))
+        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id, False, self.api.contar_vencidos(self.id)["correos"]))
         self.assertEqual(129, self.archivos())
         self.assertIsNone(self.buzon()["por_vencer"])
 
@@ -149,7 +149,7 @@ class Plazo(Con):
         self.vencer()
         self.copiar()
         segunda = next((usb / "ana@empresa.com").glob("*/carpeta.json")).parent
-        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id, True))
+        self.assertEqual({"borrados": 1}, self.api.quitar_vencidos(self.id, True, self.api.contar_vencidos(self.id)["correos"]))
         self.assertEqual(129, len(list(segunda.glob("*.eml"))))
         self.assertEqual(129, self.archivos())
 
@@ -253,7 +253,7 @@ class Segunda(Con):
         self.copiar()
         self.assertEqual(130, len(list(usb.rglob("*.eml"))))
         self.assertEqual("", self.buzon()["copia2"]["error"])
-        del self.servidor.carpetas["INBOX"][0]
+        self.servidor.carpetas["INBOX"][0] = None
         self.copiar()
         self.assertEqual(130, len(list(usb.rglob("*.eml"))))
         shutil.rmtree(usb)
@@ -423,7 +423,7 @@ class Revision(Con):
     def test_lo_que_vence_por_plazo_sigue_en_la_segunda(self):
         usb = self.con_segunda()
         self.copiar()
-        del self.servidor.carpetas["INBOX"][0]
+        self.servidor.carpetas["INBOX"][0] = None
         self.copiar()
         extras.rotar(self.carpeta, 3, datetime.now() + timedelta(days=120), quitar=True)
         extras.espejo(self.carpeta, usb / "ana@empresa.com")

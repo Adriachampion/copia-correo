@@ -293,7 +293,18 @@ class Extras:
             log.warning("no se ha podido contar lo vencido", exc_info=True)
         return {}
 
-    def quitar_vencidos(self, ident, tambien_segunda=False):
+    def contar_vencidos(self, ident):
+        """Lo que se borraría ahora mismo, para preguntar con el número de verdad."""
+        buzon, carpeta = self._de(ident)
+        if not buzon or not buzon.get("conservar"):
+            return {"error": "Este buzón no tiene plazo."}
+        try:
+            cuantos, octetos = extras.rotar(carpeta, buzon["conservar"])
+        except OSError:
+            return {"error": "No se ha podido leer la copia."}
+        return {"correos": cuantos, "bytes": octetos}
+
+    def quitar_vencidos(self, ident, tambien_segunda, esperados):
         """Borra lo que pasó del plazo. Solo a mano y con la pantalla preguntando."""
         buzon, carpeta = self._de(ident)
         if not buzon or not buzon.get("conservar"):
@@ -309,6 +320,8 @@ class Extras:
             with bz.bloqueo(ident):
                 if tambien_segunda:
                     segunda = extras.sitio_de(larga(destino), carpeta.name, ident)
+                if extras.rotar(carpeta, buzon["conservar"])[0] != esperados:
+                    return {"error": "Ha cambiado lo que ha pasado del plazo. No se ha borrado nada: vuelve a mirarlo."}
                 cuantos, octetos = extras.rotar(carpeta, buzon["conservar"], quitar=True,
                                                 segunda=segunda)
                 bz.actualizar(ident, por_vencer=None)
@@ -692,7 +705,12 @@ class Extras:
                     else:
                         self._claves[ident] = clave
                     bz.actualizar(ident, puerto=puerto, usuario=usuario)
-                    return {}
+                    if usuario == buzon["usuario"]:
+                        return {}
+                    bz.actualizar(ident, conservar=0, limpieza=0, por_vencer=None)
+                    apagado = [t for t, habia in (("el plazo de lo borrado", buzon.get("conservar")),
+                                                  ("la limpieza del servidor", buzon.get("limpieza"))) if habia]
+                    return {"aviso": "Se ha quitado " + ", ".join(apagado) + "."} if apagado else {}
                 try:
                     self._separar(sesion, carpeta)
                 finally:
@@ -713,7 +731,6 @@ class Extras:
                     if habia]
                 bz.actualizar(ident, servidor=servidor, puerto=puerto, usuario=usuario, tipo=tipo,
                               conservar=0, limpieza=0, agenda=agenda, carpeta=bz.carpeta_de(buzon).name)
-                bz.anotar_dueno({**buzon, "servidor": servidor})
                 bz.anotar_dueno({**buzon, "servidor": servidor})
         except bz.Ocupado:
             return {"error": "Espera a que termine la copia."}

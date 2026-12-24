@@ -61,7 +61,8 @@ def _fundir(origen, destino):
                 ficha = json.loads(linea)
                 k = ficha["clave"]
                 # apartado por el programa (no vencido): su correo sigue con otra clave
-                if ficha.get("baja") and not ficha.get("caducado") and k in alli and k not in aqui:
+                if ficha.get("baja") and not ficha.get("caducado") and k in alli and k not in aqui \
+                        and alli[k].get("sha256") in {f.get("sha256") for f in aqui.values()} - {None}:
                     nuevas.append(linea)
                     del alli[k]
             except (ValueError, KeyError, TypeError):
@@ -110,6 +111,8 @@ def espejo(origen, destino, parar=None):
             medias = carpeta / f"{os.getpid()}-{threading.get_ident()}.tmp"
             try:
                 shutil.copy2(de, medias)
+                with medias.open("rb+") as copia:  # en un USB, que esté escrito de verdad
+                    os.fsync(copia.fileno())
                 medias.replace(a)
             finally:
                 medias.unlink(missing_ok=True)
@@ -359,7 +362,7 @@ def sacar_adjuntos(correos, destino):
                     datos = parte.get_content().as_bytes()
                     nombre = parte.get_filename() or "correo.eml"
                 else:
-                    datos = parte.get_payload(decode=True)
+                    datos = parte.as_bytes() if parte.is_multipart() else parte.get_payload(decode=True)
                     nombre = parte.get_filename()
                 if datos is None:
                     continue

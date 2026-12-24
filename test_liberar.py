@@ -161,6 +161,54 @@ class Liberar(base.Pruebas):
         self.assertEqual((2, False), (balance["borrados"], balance["incierto"]))
         self.assertTrue(balance["problemas"])
 
+    def cortar(self):
+        """Marca para borrar, el servidor no borra y la conexión se cae antes de desmarcar."""
+        def sin_conexion(*_):
+            raise OSError("corte")
+        self.origen.rechaza_expunge = True
+        with base.mock.patch.object(liberar, "_reabrir_para_escribir", sin_conexion):
+            balance = self.liberar(self.filtro())
+        self.origen.rechaza_expunge = False
+        self.assertTrue(balance["incierto"])
+        self.assertEqual([1, 2, 5], self.marcados())  # el 5 lo marcó el usuario
+
+    def marcados(self):
+        return [n for n, m in enumerate(self.origen.carpetas["INBOX"], 1)
+                if m and "\\Deleted" in m[1]]
+
+    def test_un_corte_a_medias_se_repara_sin_borrar_nada(self):
+        self.cortar()
+        self.origen.ordenes.clear()
+        self.assertEqual(3, liberar.reparar(self.buzon(self.origen), self.destino))  # dos y uno
+        self.assertEqual([1], self.quedan("INBOX.Sent"))
+        self.assertNotIn("\\Deleted", self.origen.carpetas["INBOX.Sent"][0][1])
+        self.assertEqual([5], self.marcados())  # la marca que puso el usuario no se toca
+        self.assertEqual([1, 2, 3, 4, 5], self.quedan())
+        self.assertIn("STORE-", self.origen.ordenes)
+        self.assertNotIn("STORE+", self.origen.ordenes)
+        self.assertNotIn("EXPUNGE", self.origen.ordenes)
+
+    def test_reparado_una_vez_no_vuelve_a_preguntar_y_conserva_el_lote(self):
+        self.cortar()
+        lotes = liberar.liberados(self.destino / self.dirs["Entrada"])
+        liberar.reparar(self.buzon(self.origen), self.destino)
+        self.assertEqual(lotes, liberar.liberados(self.destino / self.dirs["Entrada"]))
+        self.origen.ordenes.clear()
+        self.assertEqual(0, liberar.reparar(self.buzon(self.origen), self.destino))
+        self.assertEqual([], self.origen.ordenes)
+
+    def test_sin_nada_pendiente_no_pregunta_nada(self):
+        buzon = self.buzon(self.origen)
+        self.origen.ordenes.clear()
+        liberar.reparar(buzon, self.destino)
+        self.assertEqual([], self.origen.ordenes)
+
+    def test_carpeta_renumerada_no_se_desmarca(self):
+        self.cortar()
+        self.origen.validez = 8
+        self.assertEqual(0, liberar.reparar(self.buzon(self.origen), self.destino))
+        self.assertEqual([1, 2, 5], self.marcados())
+
     def test_contador_de_lo_que_solo_esta_en_la_copia(self):
         import app_api
         self.liberar(self.filtro(todos=True, conservar_destacados=False))

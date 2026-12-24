@@ -217,7 +217,7 @@ async function resultadoArchivo(t) {
     ${bien ? `<div class="firma hecha" aria-hidden="true"></div><p class="sub">${plural(r.correos, 'correo copiado y comprobado', 'correos copiados y comprobados')} uno a uno.</p>
       <p class="sub">Ya puedes dar de baja la cuenta en el servidor. La copia se queda en este ordenador.</p>`
     : `<div class="tarjeta">${lista((r.problemas || []).map(esc))}<p>El buzón sigue como estaba.</p></div>`}
-    <div class="fila centro">${!bien && r.sin_copia != null ? '<button class="btn naranja" id="sin-copia">Archivar con la última copia</button>' : ''}<button class="btn" data-accion="buzones">Hecho</button></div>`);
+    <div class="fila centro">${!bien && r.sin_copia != null ? '<button class="btn naranja" id="sin-copia">Archivar con la última copia</button>' : ''}<button class="btn naranja" data-accion="buzones">Hecho</button></div>`);
   if ($('sin-copia')) $('sin-copia').onclick = async () => {
     if (!await preguntar('¿La cuenta ya no existe?', 'Se archiva la última copia completa. Lo que entrara después no estará.', 'Archivar', false)) return;
     const x = await api.archivar(t.id, r.sin_copia, '', true);
@@ -254,7 +254,7 @@ async function migracion() {
   const cuerpo = [
     () => `<label class="campo">Servidor de correo nuevo<input type="text" id="servidor" value="${esc(m.servidor)}" placeholder="mail.tuempresa.com" spellcheck="false"></label>
       <p class="quieta">Usa un nombre que ya apunte al servidor nuevo (el que te da el proveedor), no tu dominio de siempre.</p>
-      <details><summary class="enlace">Otro puerto</summary><label class="campo">Puerto (normalmente 993)<input type="text" inputmode="numeric" id="puerto" value="${esc(m.puerto)}"></label></details>
+      <details><summary class="enlace">Otro puerto</summary><label class="campo">Puerto (993; 143 usa STARTTLS)<input type="text" inputmode="numeric" id="puerto" value="${esc(m.puerto)}"></label></details>
       <ul class="filas">${activos().map(b => `<li><label class="check"><input type="checkbox" data-id="${b.id}" ${!m.ids.length || m.ids.includes(b.id) ? 'checked' : ''}><span>${esc(b.correo)}</span></label></li>`).join('')}</ul>
       <p class="quieta" style="margin-bottom:14px">Antes, crea en el servidor nuevo las mismas cuentas.</p><button class="btn naranja ancho" id="seguir">Empezar</button>`,
     () => `<p>Copia completa y comprobada de ${plural(los.length, 'buzón', 'buzones')}.</p><button class="btn naranja ancho" id="copiar">Copiar ahora</button><button class="btn claro ancho" data-va="2">Ya está copiado</button>`,
@@ -311,6 +311,7 @@ async function migracion() {
   const fin = async () => { clavesNuevas = ''; resultadoComparar = null; await guardaPreferencias({migracion: {servidor: '', paso: 0, ids: []}}); };
   if ($('cambiar')) $('cambiar').onclick = async () => {
     const claves_ = clavesDe($('claves').value), fallan = [];
+    if (!await preguntar('¿Cambiar el servidor?', `Los ${los.length > 1 ? `${los.length} buzones` : 'datos del buzón'} pasarán a conectarse a ${m.servidor}. La próxima copia vuelve a bajar todo; lo ya copiado se queda.`, 'Cambiar')) return;
     $('cambiar').disabled = true;
     for (const b of los) {
       if (b.servidor.toLowerCase() === m.servidor) continue;
@@ -377,12 +378,14 @@ function enlazaFicha(b) {
     if (r.error) { $('ensayar').disabled = false; $('ensayo').textContent = r.error; } else ficha(id, '', true);
   };
   if ($('vencidos')) $('vencidos').onclick = async () => {
-    const v = b.por_vencer;
-    if (!await preguntar('¿Borrar de la copia?', `Se borrarán de este ordenador ${plural(v.correos, 'correo', 'correos')} (${pesa(v.bytes)}) que ya no están en el buzón. ${preferencias.segunda ? 'Si están en la segunda copia, allí se quedan.' : 'No tienes segunda copia: es la única que queda.'} No se puede deshacer.`, 'Borrar')) return;
+    const v = await api.contar_vencidos(id);
+    if (v.error || !v.correos) return ficha(id, v.error || 'No hay nada que borrar.', true);
     let donde = 'aqui';
-    if (preferencias.segunda) donde = await pedirTexto('¿De dónde los borramos?', 'Borrar', {opciones: [['aqui', 'Solo de este ordenador'], ['dos', 'También de la segunda copia: no quedará ninguna']]});
+    if (preferencias.segunda) donde = await pedirTexto('¿De dónde los borramos?', 'Seguir', {opciones: [['aqui', 'Solo de este ordenador'], ['dos', 'También de la segunda copia: no quedará ninguna']]});
     if (!donde) return;
-    const r = await api.quitar_vencidos(id, donde === 'dos');
+    const queda = donde === 'dos' ? 'Se borran también de la segunda copia: no quedará ninguna.' : preferencias.segunda ? 'En la segunda copia se quedan.' : 'No tienes segunda copia: es la única que queda.';
+    if (!await mantenido('¿Borrar de la copia?', `${plural(v.correos, 'correo', 'correos')} (${pesa(v.bytes)}) de ${b.correo} que ya no están en el buzón. ${queda} No se puede deshacer.`, 'Mantén pulsado para borrar')) return;
+    const r = await api.quitar_vencidos(id, donde === 'dos', v.correos);
     ficha(id, r.error || `${plural(r.borrados, 'correo borrado', 'correos borrados')} de la copia.`, true);
   };
   $('renombrar').onclick = async () => {

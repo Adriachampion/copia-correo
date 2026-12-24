@@ -208,14 +208,30 @@ def preferencias():
         return dict(PREFERENCIAS)
 
 
+def _legible():
+    """Antes de guardar: si el archivo está y no se puede leer, no se pisa."""
+    for intento in range(5):
+        try:
+            (carpeta_datos() / "preferencias.json").read_bytes()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if intento == 4:
+                raise
+            time.sleep(0.05 * 2 ** intento)
+
+
 def preferir(**cambios):
     with cambiando():
+        _legible()
         cc.escribir_json(carpeta_datos() / "preferencias.json", {**preferencias(), **cambios})
 
 
 def cambiar_preferencia(nombre, funcion):
     """Leer y escribir una preferencia sin que otro la cambie en medio."""
     with cambiando():
+        _legible()
         todas = preferencias()
         cc.escribir_json(carpeta_datos() / "preferencias.json", {**todas, nombre: funcion(todas[nombre])})
 

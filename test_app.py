@@ -35,6 +35,26 @@ class Arranque(unittest.TestCase):
 
 
 class Aplicacion(unittest.TestCase):
+    def test_un_alias_del_mismo_buzon_se_avisa(self):
+        self.servidor = self.nuevo_servidor({"INBOX": [(correo(n), "", FECHA) for n in range(1, 5)]})
+        self.destino_imap = self.servidor
+        uno = self.copiado()
+        alias = self.copiado(correo="info@empresa.com")
+        self.assertEqual(uno, bz.buscar(alias)["gemelo"])
+
+    def test_otro_buzon_con_parte_igual_no_es_el_mismo(self):
+        self.destino_imap = self.nuevo_servidor({"INBOX": [(correo(n), "", FECHA) for n in range(1, 5)]})
+        self.copiado()
+        self.destino_imap = self.nuevo_servidor({"INBOX": [(correo(n), "", FECHA) for n in (1, 2, 7, 8)]})
+        self.assertIsNone(bz.buscar(self.copiado(correo="luis@empresa.com"))["gemelo"])
+
+    def test_copiar_repara_lo_que_quedo_pendiente_de_borrar(self):
+        ident = self.alta()
+        with mock.patch("liberar.reparar", side_effect=OSError("corte")) as reparar:
+            resultado = app_api.hacer_copia(ident, "x", self.conectar)
+        reparar.assert_called_once()
+        self.assertEqual("bien", resultado["estado"])  # si el repaso falla, se copia igual
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -77,6 +97,11 @@ class Aplicacion(unittest.TestCase):
                 return estado["resultado"]
             time.sleep(0.02)
         self.fail("el trabajo no termina")
+
+    def copiado(self, **mas):
+        ident = self.alta(**mas)
+        self.assertEqual("bien", app_api.hacer_copia(ident, "x", self.conectar)["estado"])
+        return ident
 
     def alta(self, **mas):
         respuesta = self.api.alta(self.datos(**mas))

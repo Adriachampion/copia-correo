@@ -272,7 +272,7 @@ def nuevas(falsa, mira, haz):
              buzon(id="a3", correo="old@mitienda.es", archivado="2026-01-01", conservar_hasta="2026-06-01", seccion="")]
     falsa.escena({"buzones": lista})
     haz("window.fallos = []; inicio()")
-    r["inicio"] = mira("q('.contadores').textContent.replace(/\\s+/g, ' ')")
+    r["inicio"] = mira("q('.ancha, .pantalla').textContent.replace(/\\s+/g, ' ')")
     haz("buzones()")
     r["grupos"] = mira("todos('li.grupo-t').length")
     haz("""const t = new DataTransfer(), de = q('li[data-ficha=a2]'), a = q('li[data-ficha=a1]');
@@ -280,10 +280,13 @@ def nuevas(falsa, mira, haz):
           el.dispatchEvent(new DragEvent(tipo, {bubbles: true, cancelable: true, dataTransfer: t}))""")
     r["arrastre"] = [[x["id"], x["seccion"] != ""] for x in getattr(falsa, "ordenado", {}).get("buzones", [])]
     haz("buzones()")
-    haz("""const c = q('li.buzon[data-ficha=a1] small.estado');
-        for (const [tipo, detail] of [['click', 1], ['click', 2], ['dblclick', 2]])
-          c.dispatchEvent(new MouseEvent(tipo, {bubbles: true, detail}))""")
-    r["doble"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
+    haz("q('li.buzon[data-ficha=a1] [data-marca]').click()")
+    r["casilla"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
+    haz("q('li.buzon[data-ficha=a2] small.estado').dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}))")
+    r["ctrl"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
+    haz("q('li.buzon[data-ficha=a1] small.estado').click()")
+    r["clic"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
+    haz("lista_.marcados.clear()")
     haz("ficha('a1')")
     haz("escribe('#o-etiqueta', 'Nueva'); q('#o-nueva').requestSubmit()")
     r["etiquetas"] = mira("todos('#organizar [data-quita]').length")
@@ -355,10 +358,11 @@ class Ventana(unittest.TestCase):
 
     def test_secciones_arrastre_etiquetas_y_pantallas_nuevas(self):
         r = self.visto("nuevas")
-        self.assertIn("2en total", r["inicio"].replace(" 2 ", "2"))
+        self.assertIn("Almacenamiento", r["inicio"])
         self.assertEqual(3, r["grupos"])
         self.assertEqual([["a2", True], ["a1", True], ["a3", False]], r["arrastre"])
-        self.assertEqual([True, 0], r["doble"])  # abre la ficha y no cambia lo marcado
+        self.assertEqual(([False, 1], [False, 2], [True, 2]),  # marcar no abre; un clic abre
+                         (r["casilla"], r["ctrl"], r["clic"]))
         self.assertEqual((3, "", 1, []), (r["etiquetas"], r["campo"], r["grandes"], r["vacias"]))
         self.assertEqual([[], 0], r["fallos"])
 

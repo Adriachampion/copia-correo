@@ -22,6 +22,7 @@ import email.parser
 import getpass
 import email
 import email.policy
+import email.utils
 import hashlib
 import imaplib
 import json
@@ -67,8 +68,19 @@ class Cancelado(Exception):
 
 
 def conectar(servidor, puerto):
-    return imaplib.IMAP4_SSL(servidor, puerto, timeout=120,
-                             ssl_context=ssl.create_default_context())
+    """Siempre cifrado: TLS desde el principio o, en el 143, STARTTLS antes de identificarse."""
+    contexto = ssl.create_default_context()
+    if int(puerto) != 143:
+        return imaplib.IMAP4_SSL(servidor, puerto, timeout=120, ssl_context=contexto)
+    sesion = imaplib.IMAP4(servidor, 143, timeout=120)
+    try:
+        sesion.starttls(contexto)
+    except (imaplib.IMAP4.error, OSError) as error:
+        sesion.shutdown()
+        if isinstance(error, ssl.SSLError):
+            raise
+        raise ssl.SSLError(f"{servidor} no ofrece cifrado en el puerto 143") from None
+    return sesion
 
 
 def comillas(nombre):
@@ -508,9 +520,8 @@ def escribir(ruta, datos):
     try:
         with temporal.open("wb") as archivo:
             archivo.write(datos)
-            if ruta.suffix == ".json":  # lo que manda sobre la copia
-                archivo.flush()
-                os.fsync(archivo.fileno())
+            archivo.flush()
+            os.fsync(archivo.fileno())
         for intento in range(5):
             try:
                 temporal.replace(ruta)
@@ -535,9 +546,12 @@ def guardar_correo(ruta, cuerpo):
     except (ErrorDisco, OSError) as error:
         if getattr(error.__cause__ or error, "errno", None) == errno.ENOSPC:
             raise
-        prueba = ruta.with_name("prueba.tmp")
+        prueba = ruta.with_name(f"prueba{threading.get_ident()}.tmp")
         escribir(prueba, b"x")  # si ni esto se puede, es el disco: ErrorDisco
-        prueba.unlink(missing_ok=True)
+        try:
+            prueba.unlink(missing_ok=True)
+        except OSError:  # el antivirus lo está mirando
+            pass
         return None
 
 
@@ -689,54 +703,82 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                 clave = f"{validez}-{u}"
                 ahora = fichas.get(u, {}).get("fecha")
                 antes = indice.get(clave, {}).get("fecha")
-                if ahora and antes and instante(ahora) != instante(antes):
+                pesa, pesaba = fichas.get(u, {}).get("tamano"), indice.get(clave, {}).get("declarado")
+                if ahora and antes and instante(ahora) != instante(antes) or pesa and pesaba and pesa != pesaba:
                     apartar(carpeta, indice, clave)
             faltan = [u for u in uids
                       if f"{validez}-{u}" not in indice
+                      or indice[f"{validez}-{u}"].get("cortado")
                       or not intacto(carpeta, indice[f"{validez}-{u}"], a_fondo)]
             avance["hechos"] += len(uids) - len(faltan)
             avisar_progreso()
             try:
-                with (carpeta / "indice.jsonl").open("a", encoding="utf-8") as salida:
+                with (carpeta / "indice.jsonl").open("a", encoding="utf-8") as salida, ThreadPoolExecutor(16) as hilos:
                     salida.write("\n")  # separa de una línea que quedara a medias
-                    for n, (uid, cuerpo) in enumerate(
-                            descargar(equipo, nombre, faltan, fichas), 1):
-                        comprobar_parada()
-                        avance["hechos"] += 1
-                        if cuerpo is None:
-                            fila["fallos"] += 1
-                            continue
-                        ficha = fichas.get(uid, {"flags": "", "fecha": "", "tamano": None})
-                        # hay servidores que declaran el tamaño a ojo: solo lo claramente cortado
-                        if ficha["tamano"] and len(cuerpo) < ficha["tamano"] * 0.9:
-                            fila["fallos"] += 1
-                            continue
-                        if ficha["tamano"] and len(cuerpo) < ficha["tamano"]:
-                            try:
-                                cuerpo = max(cuerpo, buzon.mensaje(uid) or b"", key=len)
-                            except (RuntimeError, imaplib.IMAP4.error, *CORTES):
-                                pass
-                        clave = f"{validez}-{uid}"
-                        mtime = guardar_correo(carpeta / f"{clave}.eml", cuerpo)
-                        if mtime is None:
-                            fila["fallos"] += 1
-                            fila["bloqueados"] = fila.get("bloqueados", 0) + 1
-                            continue
-                        if ficha["tamano"] not in (None, len(cuerpo)):
-                            fila["tamano_distinto"] += 1
-                        linea = {"clave": clave, "bytes": len(cuerpo),
-                                 "sha256": hashlib.sha256(cuerpo).hexdigest(),
-                                 "mtime": mtime,
-                                 "flags": ficha["flags"], "fecha": ficha["fecha"],
-                                 "cab": cabeceras(cuerpo)}
-                        salida.write(json.dumps(linea) + "\n")
+                    tanda = []
+
+                    def vuelca():
+                        """Escribe la tanda a la vez, ya en el disco de verdad, y después la anota."""
+                        estos = tanda[:]
+                        tanda.clear()
+                        fechas = hilos.map(lambda t: guardar_correo(carpeta / f"{t[0]}.eml", t[1]), estos)
+                        for (clave, cuerpo, ficha, roto), mtime in zip(estos, list(fechas)):
+                            if mtime is None:
+                                fila["fallos"] += 1
+                                fila["bloqueados"] = fila.get("bloqueados", 0) + 1
+                                continue
+                            if ficha["tamano"] not in (None, len(cuerpo)):
+                                fila["tamano_distinto"] += 1
+                            linea = {"clave": clave, "bytes": len(cuerpo),
+                                     "sha256": hashlib.sha256(cuerpo).hexdigest(), "mtime": mtime,
+                                     "flags": ficha["flags"], "fecha": ficha["fecha"], "cab": cabeceras(cuerpo)}
+                            if ficha["tamano"]:
+                                linea["declarado"] = ficha["tamano"]
+                            if roto:
+                                linea["cortado"] = True
+                                fila["fallos"] += 1
+                            salida.write(json.dumps(linea) + "\n")
+                            indice[clave] = linea
+                            fila["nuevos"] += 1
+                            avance["bytes"] += len(cuerpo)
                         salida.flush()
-                        indice[clave] = linea
-                        fila["nuevos"] += 1
-                        avance["bytes"] += len(cuerpo)
                         avisar_progreso()
-                        if n % 200 == 0:
-                            aviso(f"    {fila['carpeta']}: {n}/{len(faltan)}")
+
+                    try:
+                        for n, (uid, cuerpo) in enumerate(
+                                descargar(equipo, nombre, faltan, fichas), 1):
+                            comprobar_parada()
+                            avance["hechos"] += 1
+                            if cuerpo is None:
+                                fila["fallos"] += 1
+                                continue
+                            ficha = fichas.get(uid, {"flags": "", "fecha": "", "tamano": None})
+                            # hay servidores que declaran el tamaño a ojo: solo lo claramente cortado
+                            if ficha["tamano"] and len(cuerpo) < ficha["tamano"] * 0.9:
+                                fila["fallos"] += 1
+                                continue
+                            if ficha["tamano"] and len(cuerpo) < ficha["tamano"]:
+                                try:
+                                    cuerpo = max(cuerpo, buzon.mensaje(uid) or b"", key=len)
+                                except (RuntimeError, imaplib.IMAP4.error, *CORTES):
+                                    pass
+                            clave = f"{validez}-{uid}"
+                            roto = bool(ficha["tamano"] and len(cuerpo) < ficha["tamano"]) and cortado(cuerpo)
+                            previo = indice.get(clave, {})
+                            if roto and previo.get("cortado") and previo.get("sha256") == hashlib.sha256(cuerpo).hexdigest():
+                                roto = False  # dos descargas idénticas: el servidor no tiene más
+                            if roto and previo.get("bytes", 0) > len(cuerpo):
+                                fila["fallos"] += 1  # ya hay un trozo mayor guardado
+                                continue
+                            tanda.append((clave, cuerpo, ficha, roto))
+                            if len(tanda) >= 32 or sum(len(t[1]) for t in tanda) > 32_000_000:
+                                vuelca()
+                            avisar_progreso()
+                            if n % 200 == 0:
+                                aviso(f"    {fila['carpeta']}: {n}/{len(faltan)}")
+                    finally:
+                        vuelca()
+                    os.fsync(salida.fileno())
             finally:  # aunque se pare a medias: lo ya bajado cuenta como presente
                 anotados = [k for k in (f"{validez}-{u}" for u in uids)
                             if k in indice and intacto(carpeta, indice[k])]
@@ -749,7 +791,7 @@ def _copiar(equipo, buzon, destino, aviso, progreso, parar):
                 uids = [u for u in uids if u not in idos]
                 fila["fallos"] = max(0, fila["fallos"] - len(idos))
             presentes = [indice[k] for k in (f"{validez}-{u}" for u in uids)
-                         if k in indice and intacto(carpeta, indice[k])]
+                         if k in indice and not indice[k].get("cortado") and intacto(carpeta, indice[k])]
             fila["copiados"] = len(presentes)
             fila["en_servidor"] = len(uids)
             # las marcas cambian después de copiar (leído, respondido)
@@ -955,6 +997,39 @@ def campos_de_huella(cabecera):
     return email.parser.BytesHeaderParser().parsebytes(b"\r\n".join(lineas) + b"\r\n\r\n")
 
 
+def fecha_de_cabecera(cabecera):
+    """La fecha de «Date» como la escribe IMAP; vacío si no la hay o no sirve."""
+    try:
+        cuando = email.utils.parsedate_to_datetime(str(campos_de_huella(cabecera).get("Date")))
+        if cuando.tzinfo is None:
+            cuando = cuando.replace(tzinfo=timezone.utc)
+        if cuando.year < 1971:
+            return ""
+        fecha = imaplib.Time2Internaldate(cuando).strip('"')
+    except (TypeError, ValueError, OverflowError, OSError, IndexError):
+        return ""
+    return fecha if FECHA_IMAP.fullmatch(fecha) else ""
+
+
+def contenido(crudo):
+    """Lo que dice cada parte, ya descodificado: hay servidores que recodifican al recibir."""
+    mensaje = email.message_from_bytes(normalizar(crudo))
+    return [(p.get_payload(decode=True) or b"").replace(b"\r\n", b"\n").strip()
+            for p in mensaje.walk() if not p.is_multipart()]
+
+
+def cortado(cuerpo):
+    """Si le falta el final: el cierre de sus partes o, con una sola, el de la línea."""
+    try:
+        cabecera = email.parser.BytesHeaderParser().parsebytes(cuerpo[:64 * 1024])
+        limite = cabecera.get_boundary() if cabecera.get_content_maintype() == "multipart" else None
+    except (ValueError, IndexError, TypeError, KeyError):
+        return False
+    if not limite:
+        return not cuerpo.endswith(b"\n")
+    return b"--" + limite.encode("utf-8", "replace") + b"--" not in cuerpo
+
+
 def huella_mensaje(cabecera, tamano, fecha):
     datos = campos_de_huella(cabecera)
     ident = datos.get("Message-ID")
@@ -992,7 +1067,7 @@ def ya_presentes(buzon, carpeta):
     return Counter(huellas_por_uid(buzon, uids).values())
 
 
-def los_que_faltan(copia, destino):
+def los_que_faltan(copia, destino, confirma=None):
     """De [(dato, huella, tamaño)], los que no están ya. Distingue correos que
     comparten cabeceras: si hay dos en la copia y uno en el destino, sube uno."""
     destino = Counter(destino)
@@ -1006,7 +1081,8 @@ def los_que_faltan(copia, destino):
     for dato, huella, tamano in resto:
         # el servidor puede declarar un tamaño que no es exacto, pero parecido
         parecido = next((c for c, n in destino.items() if n > 0 and c[0] == huella
-                         and (c[1] is None or abs(c[1] - tamano) <= max(64, tamano // 50))), None)
+                         and (c[1] is None or abs(c[1] - tamano) <= max(64, tamano // 50))
+                         and (confirma is None or c[1] == tamano or confirma(dato, *c))), None)
         if parecido:
             destino[parecido] -= 1
         else:
@@ -1191,7 +1267,8 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
                         nombre = alternativa
                 buzon.m.subscribe(comillas(nombre))
                 existentes[nombre] = delim
-            presentes = ya_presentes(buzon, nombre)
+            mapa = huellas_por_uid(buzon, buzon.examinar(nombre)[1])
+            presentes = Counter(mapa.values())
             try:
                 marcas = json.loads((meta.parent / "marcas.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -1204,6 +1281,8 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
                 flags = " ".join(f for f in str(flags).split()
                                  if MARCA.fullmatch(f) and f.lower() not in ("\\recent", "\\deleted"))
                 fecha = ficha["fecha"] if FECHA_IMAP.fullmatch(str(ficha["fecha"])) else ""
+                # sin fecha, el servidor pondría la de hoy y al repetir no se reconocería
+                fecha = fecha or fecha_de_cabecera(cuerpo)
                 huella = huella_mensaje(cuerpo, len(cuerpo), fecha)
                 return flags, f'"{fecha}"' if fecha else None, cuerpo, huella
 
@@ -1256,7 +1335,12 @@ def _restaurar(equipo, buzon, origen, aviso, solo_ultima, progreso, parar, solo=
                 vistos.add(igual)
                 *_, cuerpo, huella = preparar(ficha)
                 copia.append((ficha, huella, len(cuerpo)))
-            faltan = los_que_faltan(copia, presentes)
+            def confirma(ficha, huella, tamano, mapa=mapa, preparar=preparar):
+                local = contenido(preparar(ficha)[2])
+                return any(contenido(buzon.mensaje(u) or b"") == local
+                           for u, h in mapa.items() if h == (huella, tamano))
+
+            faltan = los_que_faltan(copia, presentes, confirma)
             omitidos += len(copia) - len(faltan)
             avance["hechos"] += len(copia) - len(faltan)
 

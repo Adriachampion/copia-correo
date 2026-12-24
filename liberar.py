@@ -284,21 +284,26 @@ def _desmarcar(buzon, uids):
     return estado == "OK"
 
 
-def _a_medias(carpeta, validez):
-    """UID que se pidió borrar y no consta que se borraran."""
-    estados = {}
+def _estados(carpeta):
+    """clave -> lo último que se anotó de ella."""
+    salida = {}
     try:
         texto = (carpeta / "liberados.jsonl").read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
+        return salida
     for linea in texto.splitlines():
         try:
             anotado = json.loads(linea)
-            estados[anotado["clave"]] = anotado["estado"]
+            salida[anotado["clave"]] = {"lote": str(anotado["lote"]), "estado": anotado["estado"]}
         except (ValueError, KeyError, TypeError):
             continue
-    return [int(c.split("-")[1]) for c, e in estados.items()
-            if e == "pendiente" and c.split("-")[0] == str(validez)]
+    return salida
+
+
+def _a_medias(carpeta, validez):
+    """UID que se pidió borrar y no consta que se borraran."""
+    return [int(c.split("-")[1]) for c, a in _estados(carpeta).items()
+            if a["estado"] == "pendiente" and c.split("-")[0] == str(validez)]
 
 
 def _repasar(buzon, carpeta, imap, validez, presentes):
@@ -310,6 +315,43 @@ def _repasar(buzon, carpeta, imap, validez, presentes):
     if marcados:
         _reabrir_para_escribir(buzon, imap, validez)
         _desmarcar(buzon, marcados)
+
+
+def reparar(buzon, origen):
+    """Antes de copiar: quita la marca de borrado que dejó un «Liberar espacio» cortado.
+
+    Solo mira lo que la app anotó como pendiente; si no hay nada, no pregunta nada al
+    servidor. Nunca borra. Devuelve cuántos correos se han desmarcado."""
+    hechos = 0
+    for anotados in sorted(origen.glob("*/liberados.jsonl")):
+        carpeta = anotados.parent
+        estados = _estados(carpeta)
+        if not any(a["estado"] == "pendiente" for a in estados.values()):
+            continue
+        datos = _leer_json(carpeta / "carpeta.json", {})
+        imap = datos.get("nombre_imap") if isinstance(datos, dict) else None
+        if not imap:
+            continue
+        validez, presentes = buzon.examinar(imap)
+        uids = _a_medias(carpeta, validez) if validez else []
+        if not uids:
+            continue  # la carpeta se renumeró: esos números ya no dicen qué correo es
+        siguen = sorted(set(uids) & set(presentes))
+        marcados = [u for u, d in buzon.fichas(siguen).items()
+                    if "\\deleted" in d["flags"].lower()] if siguen else []
+        if marcados:
+            _reabrir_para_escribir(buzon, imap, validez)
+            hecho = _desmarcar(buzon, marcados)
+            buzon.carpeta = None  # quedó abierta para escribir: la copia solo lee
+            if not hecho:
+                continue  # sigue pendiente: se volverá a intentar
+            hechos += len(marcados)
+        # ya se sabe cómo quedó cada uno: no se vuelve a preguntar
+        for uid in uids:
+            clave = f"{validez}-{uid}"
+            _anotar(carpeta, [clave], estados[clave]["lote"],
+                    "sigue" if uid in set(siguen) else "borrado")
+    return hechos
 
 
 def _anotar_borrados(carpeta, tramo, siguen, lote, balance):

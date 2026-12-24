@@ -6,6 +6,8 @@ Hecha por [Thebits](https://thebits.net) para los clientes de su hosting. **Libr
 
 ![Pantalla de inicio](docs/capturas/inicio.png)
 
+![Lista de buzones](docs/capturas/buzones.png)
+
 ## Instalar o actualizar
 
 Abre **PowerShell** y pega:
@@ -25,13 +27,14 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 | | |
 |---|---|
 | ![Añadir un buzón](docs/capturas/alta.png) | **Copia** todas las carpetas a archivos `.eml`, que abren Outlook o Thunderbird. Una vez o cada día, semana o mes. |
-| ![Buscar en la copia](docs/capturas/buscar.png) | **Busca** en la copia por persona, dirección o asunto, también lo que ya borraste. |
+| ![Buscar en la copia](docs/capturas/buscar.png) | **Busca** en la copia por persona, dirección, asunto o texto, con filtros por año, adjuntos y borrados. |
 | ![Confirmar antes de recuperar](docs/capturas/restaurar.png) | **Recupera** todo, una carpeta o un solo correo. No borra ni duplica. |
 
+- **Buzones de un vistazo**: estado de cada uno, sus últimas semanas y aviso si dos son el mismo (un alias y su dirección).
 - **Importa** correo de archivos PST y OST de Outlook, MBOX o EML, para verlo, buscarlo y recuperarlo como una copia.
 - **Comprueba** cada archivo guardado y avisa si falta algo.
 - **Contactos y calendarios** (CardDAV y CalDAV), si tu servidor los ofrece: se copian y se recuperan sin duplicar ni enviar invitaciones.
-- **Liberar espacio**: borra del servidor lo antiguo, solo después de comprobar que está en la copia.
+- **Liberar espacio**: borra del servidor lo antiguo, solo después de comprobar que está en la copia. Si se corta a medias, la siguiente copia quita las marcas pendientes.
 - **Limpieza automática** (desactivada de fábrica): deja en el servidor solo los últimos 6 meses, 1 año o 2 años tras cada copia programada correcta.
 - **Varias cuentas a la vez**: se añaden desde una lista, se copian todas y se recuperan en bloque, también en un hosting nuevo.
 - **Historial** de cada buzón: qué carpetas están copiadas y qué se ha recuperado o borrado.
@@ -47,7 +50,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 - Copiar no modifica nada en el servidor. Solo se borra con «Liberar espacio» o si activas la limpieza automática.
 - No hay nube ni cuentas: los archivos se quedan en la carpeta que elijas.
 - Las contraseñas, si pides recordarlas, se guardan en el Administrador de credenciales de Windows.
-- Se conecta solo a tu servidor de correo, siempre cifrado. Para encontrarlo prueba los nombres habituales de tu dominio (`mail.`, `imap.` y el de Dinahosting); el de Thebits solo si tu dominio apunta a él. Para contactos y calendarios, solo a ese servidor (en Dinahosting, también a su webmail) o a la dirección que escribas.
+- Se conecta solo a tu servidor de correo, siempre cifrado (TLS, o STARTTLS en el puerto 143). Para encontrarlo prueba los nombres habituales de tu dominio (`mail.`, `imap.` y el de Dinahosting); el de Thebits solo si tu dominio apunta a él. Para contactos y calendarios, solo a ese servidor (en Dinahosting, también a su webmail) o a la dirección que escribas.
 - **Los `.eml` no van cifrados**: quien use tu equipo puede leerlos.
 
 ## Qué funciona y qué no

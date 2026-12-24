@@ -65,7 +65,7 @@ def motivo(error, servidor):
                 "No se ha enviado la contraseña.")
     if isinstance(error, ssl.SSLError):
         return (f"{servidor} responde, pero sin conexión cifrada. "
-                "Revisa el puerto IMAP (lo normal es 993).")
+                "Revisa el puerto IMAP (lo normal es 993; 143 usa STARTTLS).")
     if isinstance(error, (socket.gaierror, UnicodeError)):
         return (f"Servidor no encontrado: {servidor}. "
                 "Revisa que está bien escrito y que tienes internet.")
@@ -151,6 +151,44 @@ def solo_en_la_copia(carpeta):
     return sum(1 for huella in fuera if huella not in en_servidor)
 
 
+def _presentes(raiz):
+    """(carpeta, número) de lo que había en el servidor en la última copia."""
+    salida = set()
+    for lista in raiz.glob("*/presentes.json"):
+        try:
+            salida |= {(lista.parent.name, c) for c in json.loads(lista.read_text(encoding="utf-8"))}
+        except (OSError, ValueError, TypeError):
+            continue
+    return salida
+
+
+def buscar_gemelo(buzon, carpeta):
+    """El id de otro buzón de la lista que es este mismo (un alias y su dirección, p. ej.).
+
+    Solo informa. Exige los mismos correos en las mismas carpetas, con el mismo número
+    del servidor y el mismo contenido: recibir lo mismo por una lista no basta."""
+    mios = _presentes(carpeta)
+    for otro in bz.cargar():
+        if otro["id"] == buzon["id"] or otro.get("archivado") or len(mios) < 3:
+            continue
+        try:
+            suya = ruta_larga(bz.carpeta_de(otro))
+            suyos = _presentes(suya)
+            comunes = mios & suyos
+            if len(comunes) < 3 or len(comunes) < 0.9 * min(len(mios), len(suyos)):
+                continue
+            iguales = 0
+            for directorio in {d for d, _ in comunes}:
+                a, b = cc.leer_indice(carpeta / directorio), cc.leer_indice(suya / directorio)
+                iguales += sum(1 for d, c in comunes if d == directorio and c in a and c in b
+                               and a[c].get("sha256") == b[c].get("sha256"))
+            if iguales >= 0.9 * len(comunes):
+                return otro["id"]
+        except OSError:  # su disco no está: no se sabe
+            continue
+    return None
+
+
 def cliente_dav(correo, usuario, clave, servidor, escritas, pedir):
     permitidos = set()
     for escrita in ("", *(escritas or {}).values()):
@@ -212,6 +250,11 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, p
                 if shutil.disk_usage(carpeta).free < MARGEN_DISCO:
                     raise Aviso("No queda sitio en el disco de destino.")
                 with bz.bloqueo_de_carpeta(carpeta):
+                    try:  # un «Liberar espacio» cortado no debe dejar correos marcados
+                        lb.reparar(sesion, carpeta)
+                    except (RuntimeError, ValueError, KeyError, OSError, cc.ErrorDisco,
+                            imaplib.IMAP4.error, EOFError):
+                        log.exception("repaso de lo pendiente de borrar")
                     resumen = cc.copiar_buzon(sesion, carpeta, aviso=lambda t: None,
                                               progreso=progreso, parar=parar)
                 bz.anotar_dueno(buzon)
@@ -241,6 +284,11 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, p
                                  problemas=resultado["problemas"] + agenda["problemas"])
             extras_api.tras_copia(buzon, carpeta, resumen, resultado["estado"] == "bien",
                                   progreso, parar)
+            if resultado["estado"] == "bien":
+                try:
+                    bz.actualizar(ident, gemelo=buscar_gemelo(buzon, carpeta))
+                except (OSError, ValueError, KeyError):
+                    log.warning("no se ha podido comparar con otros buzones", exc_info=True)
             for f in filas:
                 if "error" in f or f["fallos"]:
                     log.warning("carpeta %s: %s fallos, %s", f["carpeta"], f["fallos"], f.get("error"))
@@ -1177,6 +1225,9 @@ class Api(extras_api.Extras):
             progreso({"comprobando": True})
             try:
                 with bz.bloqueo(ident):
+                    if not (carpeta / "resumen.json").is_file():
+                        return {"estado": "problemas", "correos": 0,
+                                "problemas": ["La carpeta no está. ¿Está conectado el disco?"]}
                     total, octetos, problemas = cc.verificar(carpeta, completa=True, parar=parar)
                     if problemas:
                         self._anotar_dano(ident, carpeta, total, problemas[:20])
@@ -1560,7 +1611,9 @@ class Api(extras_api.Extras):
         return buscar.buscar(origen, str(datos.get("texto", "")), str(datos.get("dir", "")),
                              bool(datos.get("borrados")),
                              limite if isinstance(limite, int) and limite > 0 else 100,
-                             bool(datos.get("dentro")), lambda: turno == self._busqueda)
+                             bool(datos.get("dentro")), lambda: turno == self._busqueda,
+                             bool(datos.get("adjuntos")),
+                             datos.get("anio") if isinstance(datos.get("anio"), int) else 0)
 
     def ver(self, datos):
         try:

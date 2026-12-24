@@ -1,5 +1,6 @@
 'use strict';
 /* Liberar espacio: elegir, confirmar, ver cómo se vacía. */
+const opciones = (lista, elegido) => lista.map(([v, t]) => `<option value="${v}" ${v === elegido ? 'selected' : ''}>${t}</option>`).join('');
 const PLAZOS = [[1, 'Más de 1 mes'], [6, 'Más de 6 meses'], [12, 'Más de 1 año'], [24, 'Más de 2 años'], [0, 'Antes de una fecha'], [-1, 'Todo']];
 const PESOS = [[0, 'Cualquiera'], [1, 'Más de 1 MB'], [5, 'Más de 5 MB'], [10, 'Más de 10 MB']];
 const DEPOSITO = '<div class="envase" id="envase" tabindex="0" role="img"><div class="tanque"><div class="liquido libera" id="n-libera"></div><div class="liquido queda" id="n-queda"></div></div></div>';
@@ -35,8 +36,6 @@ async function liberarEspacio(id) {
   const total = plan.carpetas.reduce((s, c) => s + c.correos.reduce((t, m) => t + m[1], 0), 0);
   const quienes = new Map();
   for (const c of plan.carpetas) for (const m of c.correos) if (m[5]) quienes.set(m[5], (quienes.get(m[5]) || 0) + 1);
-  const chips = (nombre, opciones, valor) => opciones.map(([v, t]) =>
-    `<label class="chip"><input type="radio" name="${nombre}" value="${v}" ${v === valor ? 'checked' : ''}><span>${t}</span></label>`).join('');
 
   pinta(`${VOLVER}<h1>Liberar <em>espacio</em></h1>${quien(plan.correo)}
     <div class="dos">
@@ -51,7 +50,7 @@ async function liberarEspacio(id) {
         <p class="pie"><button class="enlace" type="button" id="muestra" data-tip="Los cien más grandes de los que se van">Ver qué se borra</button></p>
       </div>
       <form class="tarjeta" id="filtros">
-        <fieldset class="chips"><legend>¿Qué borramos del servidor?</legend>${chips('meses', PLAZOS, f.meses)}</fieldset>
+        <label class="campo">¿Qué borramos del servidor?<select name="meses">${opciones(PLAZOS, f.meses)}</select></label>
         <label class="campo" id="c-fecha">Borrar lo anterior a<input type="date" id="fecha" value="${esc(f.fecha)}"></label>
         <label class="campo">De un remitente<input type="search" id="de" list="remitentes" value="${esc(f.de)}" placeholder="Cualquiera: escribe para elegir" autocomplete="off" spellcheck="false"></label>
         <datalist id="remitentes">${[...quienes].sort((a, c) => c[1] - a[1]).map(([d, n]) => `<option value="${esc(d)}">${plural(n, 'correo', 'correos')}</option>`).join('')}</datalist>
@@ -63,7 +62,7 @@ async function liberarEspacio(id) {
         <details ${f.leidos || f.peso || !f.estrella ? 'open' : ''}><summary class="enlace">Más filtros</summary>
           <label class="check"><input type="checkbox" id="leidos" ${f.leidos ? 'checked' : ''}> Solo los leídos</label>
           <label class="check"><input type="checkbox" id="estrella" ${f.estrella ? 'checked' : ''}> No borrar los marcados con estrella</label>
-          <fieldset class="chips"><legend>Tamaño</legend>${chips('peso', PESOS, f.peso)}</fieldset>
+          <label class="campo">Tamaño<select name="peso">${opciones(PESOS, f.peso)}</select></label>
         </details>
       </form>
     </div>`);
@@ -74,7 +73,7 @@ async function liberarEspacio(id) {
     && (!f.de || m[5] === f.de.trim().toLowerCase())
     && (f.meses === -1 || (corte !== null && m[0] !== null && m[0] < corte));
   const calcula = () => {
-    const corte = antesDe(f), por = plan.carpetas.map(c => c.correos.filter(m => pasa(m, corte)));
+    const corte = f.corte = antesDe(f), por = plan.carpetas.map(c => c.correos.filter(m => pasa(m, corte)));
     const pesos = por.map(v => v.reduce((s, m) => s + m[1], 0)), mayor = Math.max(1, ...pesos);
     elegidos = {n: 0, bytes: 0, carpetas: 0};
     por.forEach((v, i) => {
@@ -102,7 +101,7 @@ async function liberarEspacio(id) {
     $('c-fecha').hidden = f.meses !== 0;
     $('todas').textContent = f.marcadas.size === plan.carpetas.length ? 'Desmarcar todas' : 'Marcar todas';
   };
-  const elegido = () => ({todos: f.meses === -1, antes: antesDe(f), carpetas: [...f.marcadas],
+  const elegido = () => ({todos: f.meses === -1, antes: f.corte, carpetas: [...f.marcadas],
     solo_leidos: f.leidos, conservar_destacados: f.estrella, minimo: f.peso * 1e6, remitente: f.de.trim()});
 
   $('filtros').onsubmit = e => e.preventDefault();
@@ -177,6 +176,15 @@ function insistir(d, boton, pista, hecho) {
   cuadro = requestAnimationFrame(late);
 }
 
+// lo mismo, para esperar la respuesta: true solo si se ha insistido
+function mantenido(titulo, texto, boton, nota = '') {
+  return new Promise(res => {
+    let si = false;
+    preguntaBorrar(titulo, texto, boton, {nota}, () => { si = true; res(true); });
+    $('dlg-copia').addEventListener('close', () => setTimeout(() => si || res(false)), {once: true});
+  });
+}
+
 // lo que se borra o se quita en este ordenador, con el mismo gesto de insistir
 function preguntaBorrar(titulo, texto, boton, {nota = ''}, hecho) {
   $('q-titulo').textContent = titulo;
@@ -249,7 +257,7 @@ function resultadoLiberar(t) {
     ${r.cuota ? `<p class="sub">Buzón al ${Math.round(r.cuota[0] / r.cuota[1] * 100)} %.</p>` : ''}
     ${r.dudosos ? `<p class="nota">${plural(r.dudosos, 'correo se ha quedado', 'correos se han quedado')} en el servidor por prudencia: no cuadraba con la copia.</p>` : ''}
     ${problemas.length ? `<div class="tarjeta">${lista(problemas.map(esc))}</div>` : ''}
-    <div class="fila centro"><button class="btn" data-ficha="${t.id}">Ver el buzón</button><button class="btn claro" data-accion="inicio">Ir a Inicio</button>
+    <div class="fila centro"><button class="btn naranja" data-ficha="${t.id}">Ver el buzón</button><button class="btn claro" data-accion="inicio">Ir a Inicio</button>
       ${revisar ? `<button class="btn claro" id="devolver-ya">Recuperarlos</button>` : ''}</div>
     <p class="error" hidden id="fallo" role="alert"></p>`);
   if (revisar) $('devolver-ya').onclick = async () => {
