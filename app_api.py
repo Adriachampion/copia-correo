@@ -314,6 +314,25 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, p
         cambios["correos_correctos"] = resultado["correos"]
         cambios["bytes_correctos"] = resultado["bytes"]
         cambios["contactos"], cambios["citas"] = resultado.get("contactos"), resultado.get("calendarios")
+        try:
+            import indice_nas
+            indice_nas.publicar_indice(carpeta, correo=buzon["correo"])
+            indice_nas.publicar_estado(
+                carpeta, correo=buzon["correo"], ultima_copia_ok=ahora,
+                ultimo_error="", correos=resultado["correos"],
+                bytes_archivo=resultado["bytes"],
+            )
+        except Exception:
+            log.exception("publicar indice NAS")
+    else:
+        try:
+            import indice_nas
+            indice_nas.publicar_estado(
+                carpeta, correo=buzon["correo"],
+                ultimo_error=(resultado["problemas"] or [""])[0],
+            )
+        except Exception:
+            log.exception("publicar estado NAS")
     bz.actualizar(ident, **cambios)
     historial.anotar(ident, "copia", estado=resultado["estado"], correos=resultado["correos"],
                      bytes=resultado["bytes"], contactos=resultado.get("contactos"),
@@ -1720,6 +1739,31 @@ class Api(extras_api.Extras):
         except OSError:
             return {"error": "No se ha podido escribir en esa carpeta."}
         return {"archivo": str(ruta)}
+
+    def publicar_indice(self, ident):
+        """Publica manualmente el índice FTS5 y el estado de un buzón en su carpeta."""
+        buzon = bz.buscar(ident)
+        if not buzon:
+            return {"error": "No se ha encontrado el buzón."}
+        carpeta = ruta_larga(bz.carpeta_de(buzon))
+        try:
+            import indice_nas
+            manifiesto = indice_nas.publicar_indice(carpeta, correo=buzon["correo"])
+            return {"ok": True, "manifiesto": manifiesto}
+        except Exception as error:
+            log.exception("publicar indice manual")
+            return {"error": str(error)}
+
+    def redescargar_indice(self, carpeta):
+        """Vuelve a descargar el índice comprimido del NAS para este equipo."""
+        if not carpeta:
+            return {"error": "Falta la carpeta."}
+        try:
+            import indice_nas
+            return indice_nas.descargar_indice(ruta_larga(str(carpeta)), forzar=True)
+        except Exception as error:
+            log.exception("redescargar indice")
+            return {"error": str(error)}
 
     def abrir_copia(self, carpeta=""):
         """Para mirar una copia hecha por otro, sin configurar su buzón. Solo lee."""

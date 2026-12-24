@@ -256,10 +256,14 @@ def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=Fals
     if usar_indice:
         try:
             import indice
+            ruta_db = indice.ruta_indice(origen)
+            if not ruta_db.exists():
+                import indice_nas
+                indice_nas.descargar_indice(origen, ruta_db=ruta_db)
             return indice.consultar(
                 origen, texto=texto, carpeta=carpeta, borrados=borrados,
                 limite=limite, dentro=dentro, vigente=vigente,
-                adjuntos=adjuntos, anio=anio,
+                adjuntos=adjuntos, anio=anio, ruta_db=ruta_db,
             )
         except Exception:
             pass
