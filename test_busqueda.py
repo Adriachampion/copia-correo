@@ -296,7 +296,7 @@ class Cabeceras(unittest.TestCase):
                 json.dumps({**linea, "clave": "1-1", "cab": cc.cabeceras(cuerpo)}) + "\n"
                 + json.dumps({**linea, "clave": "1-2"}) + "\n", encoding="utf-8")
             buscar._CABECERAS.clear()
-            self.assertEqual(buscar.buscar(Path(temporal), "presupuesto ano")["total"], 2)
+            self.assertEqual(buscar.buscar(Path(temporal), "presupuesto ano", usar_indice=False)["total"], 2)
             guardadas = json.loads((carpeta / "cabeceras.json").read_text(encoding="utf-8"))
             self.assertEqual(list(guardadas), ["1-2"])  # la 1-1 ya estaba en el índice
 
