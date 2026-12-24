@@ -414,6 +414,9 @@ class Revision(Con):
         # la carpeta principal se pierde y se rehace con menos correo en el servidor
         shutil.rmtree(self.carpeta)
         del self.servidor.carpetas["INBOX"][:100]
+        r = app_api.hacer_copia(self.id, "x", self.api._conexion)  # avisa de que falta
+        self.assertTrue(r["falta_copia"])
+        bz.actualizar(self.id, ultima_correcta="")  # como al insistir
         self.copiar()
         self.assertEqual(130, len(cc.leer_indice(bueno.parent)))
 

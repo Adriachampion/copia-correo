@@ -35,7 +35,7 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import almacen
@@ -921,8 +921,22 @@ def normalizar(cuerpo):
     return re.sub(rb"\r\n|\r|\n", b"\r\n", cuerpo)
 
 
+_FECHA_IMAP = re.compile(r"(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)")
+_MESES_IMAP = {m: n for n, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+
+
 def instante(fecha):
     """La misma hora aunque el servidor la escriba en otra zona."""
+    m = _FECHA_IMAP.fullmatch(fecha.strip())
+    if m:  # la forma de siempre, sin «strptime»: se llama una vez por correo y es lento
+        dia, mes, anio, hora, minuto, segundo, signo, zh, zm = m.groups()
+        try:
+            momento = datetime(int(anio), _MESES_IMAP[mes.lower()], int(dia), int(hora), int(minuto),
+                               int(segundo), tzinfo=timezone.utc).timestamp()
+            zona = int(zh) * 3600 + int(zm) * 60
+            return momento - zona if signo == "+" else momento + zona
+        except (KeyError, ValueError):
+            pass
     try:  # sin pasar por la hora local: Windows no admite fechas de 1970
         return datetime.strptime(fecha.strip(), "%d-%b-%Y %H:%M:%S %z").timestamp()
     except ValueError:
@@ -1000,10 +1014,19 @@ def los_que_faltan(copia, destino):
     return faltan
 
 
+# servidores que no dicen cuál es la de enviados: se reconoce por el nombre
+_POR_NOMBRE = {uso: re.compile(rf"(?i)^(?:INBOX[./])?(?:{nombres})$") for uso, nombres in (
+    ("\\sent", "sent|sent items|sent messages|enviados|elementos enviados|enviats"),
+    ("\\drafts", "drafts|borradores|esborranys"),
+    ("\\trash", "trash|deleted items|deleted messages|papelera|paperera"),
+    ("\\junk", "junk|junk e-mail|spam|correo no deseado"))}
+
+
 def carpeta_destino(datos, existentes, usos, delim):
     """Nombre en el buzón de destino para una carpeta de la copia."""
     nombre, origen = datos["nombre_imap"], datos["delimitador"]
-    uso_origen = datos.get("uso")
+    uso_origen = datos.get("uso") or next(
+        (uso for uso, nombres in _POR_NOMBRE.items() if nombres.match(utf7_imap(nombre))), None)
     if uso_origen:
         # "Todos" de Gmail es el archivo: si el destino no lo tiene, va a Archivo
         buscados = [uso_origen, "\\archive"] if uso_origen == "\\all" else [uso_origen]

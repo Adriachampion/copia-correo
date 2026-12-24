@@ -34,6 +34,9 @@ class Falsa:
                                "correo": "carmen@mitienda.es", "fecha": "2026-12-20T09:00:00",
                                "problema": CLAVE_MALA}]}
 
+    def destino_restauracion(self, datos):
+        return {"servidor": datos.get("servidor") or "mail.mitienda.es"}
+
     def hay_version(self):
         return {"version": "9.0.0"}
 
@@ -136,7 +139,7 @@ def escenas(falsa, mira, haz):
     haz("q('.pendiente [data-ficha]').click()")
     r["26b"] = mira("[visible(q('#nueva')), todos('#arregla button').map(b=>b.textContent)]")
     haz("q('[data-pestana=mas]').click()")
-    r["30"] = mira("(()=>{const v=q('#atras button').getBoundingClientRect(), x=q('#quitar')"
+    r["30"] = mira("(()=>{const v=q('.volver').getBoundingClientRect(), x=q('#quitar')"
                    ".getBoundingClientRect(); return [Math.abs(x.top-v.top), q('#quitar').className]})()")
     inicio(buzones=[buzon("interrumpida", tiene_clave=False)])
     haz("q('[data-accion=copiar]').click()")
@@ -417,7 +420,7 @@ class Ventana(unittest.TestCase):
         self.assertTrue(self.visto("31"))
 
     def test_33_volver_de_un_buzon_buscado_vuelve_a_buscar(self):
-        self.assertEqual("Buscar", self.visto("33"))
+        self.assertEqual("Consultar correo", self.visto("33"))
 
     def test_32_los_botones_dicen_que_abren_el_correo(self):
         for texto in self.visto("32"):

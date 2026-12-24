@@ -23,13 +23,23 @@ function pinta(html, quieto, ancha) {
   $('lado').inert = false; // solo se bloquea mientras hay un trabajo en pantalla
   $('tip').hidden = true;
   const arriba = quieto ? app.scrollTop : 0;
+  document.body.classList.remove('en-visor');
   app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}">${html}</div>`;
   app.scrollTop = arriba;
-  // «Volver» va en la cabecera, a la altura del logo
+  // «Volver» va en la línea del título, sin una franja propia
   const atras = app.querySelector('.pantalla > p:first-child > .volver');
-  const sobra = atras && atras.parentElement.matches('p') ? atras.parentElement : null;
-  $('atras').replaceChildren(...atras ? [atras] : []);
-  if (sobra) sobra.remove();
+  if (atras) {
+    atras.parentElement.remove();
+    let donde = app.querySelector('.v-barra, .cabeza, .titulo');
+    const titular = !donde && app.querySelector('h1');
+    if (titular) {
+      donde = document.createElement('div');
+      donde.className = 'con-volver';
+      titular.replaceWith(donde);
+      donde.append(titular);
+    }
+    (donde || app.firstElementChild).prepend(atras);
+  }
   // con «Volver» es un paso de una sección: el título, donde en las secciones
   app.firstElementChild.classList.toggle('flujo', !!atras);
   ojos(app);
@@ -73,6 +83,29 @@ function sugerir(boton, correo) {
   boton.dataset.servidor = vale ? dominio.replace(/\./g, '-') + '.correoseguro.dinaserver.com' : '';
   boton.textContent = vale ? 'Usar ' + boton.dataset.servidor : '';
   boton.parentElement.hidden = !vale;
+}
+
+/* Los datos del servidor, igual en todas las pantallas que conectan: un desplegable
+   cerrado, porque casi nunca hacen falta, y siempre disponible. */
+function bloqueServidor({usuario = false, ayuda = 'Automático', valor = '', titulo = 'Servidor de correo', sugiere = false} = {}) {
+  return `<p class="pie"><button type="button" class="liga" id="abrir" aria-expanded="false" aria-controls="avanzado">Poner los datos del servidor a mano</button></p>
+    <div id="avanzado" hidden>
+      <label class="campo">${titulo}<input type="text" id="servidor" value="${esc(valor)}" placeholder="${ayuda}" spellcheck="false"></label>
+      ${sugiere ? '<p class="pie sugerencia" hidden><button type="button" class="enlace" id="sugerido" hidden></button></p>' : ''}
+      <label class="campo">Puerto (normalmente 993, con SSL)<input type="text" inputmode="numeric" id="puerto" value="993"></label>
+      ${usuario ? '<label class="campo">Usuario, si no es el correo<input type="text" id="usuario" placeholder="Igual que el correo" spellcheck="false"></label>' : ''}
+    </div>`;
+}
+
+function verServidor(ver) {
+  $('avanzado').hidden = !ver;
+  $('abrir').setAttribute('aria-expanded', ver);
+  if (ver) $('avanzado').scrollIntoView({block: 'nearest'});
+}
+
+// con dos cuentas de la misma dirección, el servidor es lo único que las distingue
+function nombreCuenta(b) {
+  return datos.buzones.filter(x => x.correo === b.correo).length > 1 ? `${b.correo} · ${b.proveedor || b.servidor}` : b.correo;
 }
 
 function fecha(iso) {
@@ -156,39 +189,39 @@ function nuevo() {
       <p class="error" id="fallo" role="alert" hidden></p>
       <button class="btn naranja ancho" id="crear">Crear copia</button>
       <p class="quieta" id="espera" role="status" hidden>Puede tardar unos minutos. No cierres la ventana.</p>
-      <p class="pie"><button type="button" class="enlace" id="abrir" aria-expanded="false" aria-controls="avanzado">¿No entra? Datos del servidor</button> <button type="button" class="enlace" data-accion="varias">Varias cuentas a la vez</button></p>
-      <div id="avanzado" hidden>
-        <label class="campo">Servidor de correo<input type="text" id="servidor" placeholder="Automático" spellcheck="false"></label>
-        <p class="pie sugerencia" hidden><button type="button" class="enlace" id="sugerido" hidden></button></p>
-        <label class="campo">Puerto (normalmente 993)<input type="text" inputmode="numeric" id="puerto" value="993"></label>
-        <label class="campo">Usuario, si no es el correo<input type="text" id="usuario" placeholder="Igual que el correo" spellcheck="false"></label>
-      </div>
-    </form>`);
+      ${bloqueServidor({usuario: true, sugiere: true})}
+    </form>
+    <div class="opciones-v">${opcion('data-accion="varias"', 'varias', '¿Tienes varias cuentas?', 'Añádelas y cópialas todas de una vez.')}</div>`);
   for (const k of DEL_BORRADOR) if (borrador[k] !== undefined) $(k).value = borrador[k];
   if (borrador.recordar === false) $('recordar').checked = false;
   $('alta').addEventListener('input', () => {
     for (const k of DEL_BORRADOR) borrador[k] = $(k).value;
     borrador.recordar = $('recordar').checked;
   });
-  const avanzado = ver => { $('avanzado').hidden = !ver; $('abrir').setAttribute('aria-expanded', ver); };
-  $('abrir').onclick = () => { avanzado($('avanzado').hidden); if (!$('avanzado').hidden) $('avanzado').scrollIntoView({block: 'nearest'}); };
+  $('abrir').onclick = () => verServidor($('avanzado').hidden);
   $('correo').oninput = () => sugerir($('sugerido'), $('correo').value);
   sugerir($('sugerido'), $('correo').value);
-  $('sugerido').onclick = () => { $('servidor').value = borrador.servidor = $('sugerido').dataset.servidor; microsoft(); };
+  $('sugerido').onclick = () => { $('servidor').value = borrador.servidor = $('sugerido').dataset.servidor; $('servidor').oninput(); };
   const hora = () => $('c-hora').hidden = $('repetir').value === 'no';
   $('repetir').onchange = hora; hora();
   const nube = async () => { const si = await api.en_la_nube($('destino').value); if ($('nube')) $('nube').hidden = !si; };
   $('cambiar').onclick = async () => { const c = await api.elegir_carpeta($('destino').value); if (c) { $('destino').value = borrador.destino = c; nube(); } };
   let enviando = false;
   const microsoft = () => $('crear').disabled = enviando || (!$('microsoft').hidden && !$('servidor').value.trim());
-  $('servidor').oninput = microsoft;
+  let porDominio = '';
+  const avisos = () => {
+    const a_mano = $('servidor').value.trim().toLowerCase();
+    $('google').hidden = porDominio !== 'google' || !['', 'imap.gmail.com', 'imap.googlemail.com'].includes(a_mano);
+    $('microsoft').hidden = porDominio !== 'microsoft' || !!a_mano;
+    microsoft();
+  };
+  $('servidor').oninput = avisos;
   let pedido = 0;
   $('correo').onchange = async () => {
     const n = ++pedido, tipo = await api.detectar($('correo').value.trim());
     if (n !== pedido || !$('google')) return;
-    $('google').hidden = tipo !== 'google';
-    $('microsoft').hidden = tipo !== 'microsoft';
-    microsoft();
+    porDominio = tipo;
+    avisos();
   };
   $('alta').onsubmit = async e => {
     e.preventDefault();
@@ -210,7 +243,7 @@ function nuevo() {
     }
     enviando = boton.disabled = false; boton.textContent = 'Crear copia';
     $('lado').inert = false; $('espera').hidden = true; otras.disabled = false;
-    if (r.avanzado) avanzado(true);
+    if (r.avanzado) verServidor(true);
     error($('fallo'), r.error, r.campo);
   };
   $('correo').focus();
@@ -223,17 +256,18 @@ let cuentas = '';
 function varias(restaurando) {
   let carpeta = '';
   seccion(restaurando ? 'recuperar' : 'nuevo');
-  pinta(`${VOLVER}<h1>Varias <em>cuentas</em></h1>
-    <div class="fila centro pastillas"><button class="btn ${restaurando ? 'claro' : ''}" data-accion="varias">Hacer copia</button><button class="btn ${restaurando ? '' : 'claro'}" data-accion="varias-restaurar">Recuperar o cambiar de proveedor</button></div>
+  pinta(`${VOLVER}<h1>${restaurando ? 'Recuperar varias <em>cuentas</em>' : 'Varias <em>cuentas</em>'}</h1>
     <form class="tarjeta" id="varias" novalidate autocomplete="off">
       ${restaurando ? `<div class="campo">Carpeta con las copias<div class="fila"><button type="button" class="btn claro" id="elegir">Elegir carpeta</button></div><small class="quieta" id="elegida">La que tiene dentro una carpeta por dirección.</small></div>` : ''}
       <label class="campo">${restaurando ? 'Cuentas y contraseñas (vacío: todas, con las guardadas)' : 'Una cuenta por línea: correo y contraseña'}
         <textarea id="lista" class="secreta" rows="5" spellcheck="false" placeholder="ana@tuempresa.com  su-contraseña"></textarea></label>
       <label class="check"><input type="checkbox" id="ver"> Ver las contraseñas</label>
-      ${restaurando ? `<label class="campo">Servidor nuevo, solo si cambias de hosting<input type="text" id="servidor" placeholder="mail.tuempresa.com" spellcheck="false"></label>
-        <label class="campo">Qué<select id="que"><option value="todo">Todo lo guardado</option><option value="ultima">Lo que había en la última copia</option></select></label>`
-    : `<label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('no')}</select></label>
-        <label class="campo">A las<input type="time" id="hora" value="13:00"></label>
+      ${restaurando ? `<label class="campo">Qué recuperar<select id="que"><option value="todo">Todo lo guardado</option><option value="ultima">Lo que había en la última copia</option></select></label>
+        ${bloqueServidor({titulo: 'Servidor nuevo, solo si cambias de proveedor', ayuda: 'El de cada cuenta'})}`
+    : `<label class="campo">Guardar las copias en<span class="pegado"><input type="text" id="destino" value="${esc(datos.destino)}" readonly><button type="button" class="btn claro" id="cambiar">Cambiar</button></span></label>
+        <label class="campo">Repetir la copia<select id="repetir">${opcionesRepetir('no')}</select></label>
+        <label class="campo" id="c-hora">A las<input type="time" id="hora" value="13:00"></label>
+        ${bloqueServidor({titulo: 'Servidor de correo, el mismo para todas'})}
         <p class="quieta">Las contraseñas se guardan en el Administrador de credenciales de Windows, no en un archivo.</p>`}
       <p class="error" id="fallo" role="alert" hidden></p>
       <button class="btn naranja ancho" id="empezar">${restaurando ? 'Recuperar' : 'Añadir y copiar'}</button>
@@ -241,6 +275,12 @@ function varias(restaurando) {
   $('lista').value = cuentas;
   $('lista').oninput = () => { cuentas = $('lista').value; };
   $('ver').onchange = () => $('lista').classList.toggle('secreta', !$('ver').checked);
+  $('abrir').onclick = () => verServidor($('avanzado').hidden);
+  if (!restaurando) {
+    const hora = () => { $('c-hora').hidden = $('repetir').value === 'no'; };
+    $('repetir').onchange = hora; hora();
+    $('cambiar').onclick = async () => { const c = await api.elegir_carpeta($('destino').value); if (c) $('destino').value = c; };
+  }
   if (restaurando) $('elegir').onclick = async () => {
     const elegida = await api.elegir_carpeta(datos.destino);
     if (elegida) { carpeta = elegida; $('elegida').textContent = elegida; }
@@ -249,8 +289,9 @@ function varias(restaurando) {
     e.preventDefault();
     $('empezar').disabled = true;
     const r = restaurando
-      ? await api.restaurar_varias({carpeta, lista: $('lista').value, servidor: $('servidor').value, que: $('que').value})
-      : await api.alta_varias({lista: $('lista').value, repetir: $('repetir').value, hora: $('hora').value});
+      ? await api.restaurar_varias({carpeta, lista: $('lista').value, servidor: $('servidor').value, puerto: $('puerto').value, que: $('que').value})
+      : await api.alta_varias({lista: $('lista').value, repetir: $('repetir').value, hora: $('hora').value,
+        destino: $('destino').value, servidor: $('servidor').value, puerto: $('puerto').value});
     if (r.error) { $('empezar').disabled = false; return error($('fallo'), r.error); }
     $('lista').value = cuentas = '';
     trabajo();
@@ -353,7 +394,7 @@ async function trabajo() {
   const libre = SIN_BLOQUEO.includes(t0.tipo);
   $('lado').inert = !libre;
   enPantalla = t0.n || 0;
-  if (libre) $('parar').insertAdjacentHTML('afterend', '<button class="btn claro" data-accion="inicio">Seguir usando el programa</button>');
+  if (libre) $('parar').insertAdjacentHTML('afterend', '<button class="btn claro" data-accion="volver">Seguir usando el programa</button>');
   vigilaCola();
   $('parar').onclick = async () => {
     if (await preguntar('¿Paramos?', t0.tipo === 'mover' ? 'La copia que se está moviendo se queda donde estaba.' : repaso ? 'No se sabrá si la copia está bien.' : copia ? 'La copia quedará incompleta.' : 'La restauración quedará a medias.', 'Parar', false, 'Seguir')) {
@@ -482,12 +523,13 @@ async function restaurar(id, previo) {
     <form class="tarjeta" id="devolver" novalidate>
       ${!datos.buzones.length && !e.otra ? '<div class="campo">Tu copia<div class="fila"><button type="button" class="btn claro" id="buscar">Elegir la carpeta de tu copia</button></div></div>' : ''}
       <label class="campo" id="c-origen">Qué copia<select id="origen">
-        ${datos.buzones.map(b => `<option value="${b.id}">${esc(b.correo)}</option>`).join('')}
+        ${datos.buzones.map(b => `<option value="${b.id}">${esc(nombreCuenta(b))}</option>`).join('')}
         ${e.otra ? `<option value="otra">${esc(e.otra.carpeta)}</option>` : ''}
       </select></label>
       <label class="campo">¿A qué buzón?<input type="email" id="correo" value="${esc(e.correo)}" spellcheck="false" autocomplete="off"></label>
+      <label class="campo" id="c-cuenta" hidden>Esa dirección está en dos sitios: ¿a cuál?<select id="cuenta"></select></label>
       <p class="nota" id="distinto" hidden><b>Es un buzón distinto</b> al de la copia. Comprueba que es el que quieres.</p>
-      <p class="pie" id="p-otra" style="margin:-6px 0 12px" hidden><button type="button" class="enlace" id="otra-clave">Usar otra contraseña</button></p>
+      <p class="pie" id="p-otra" style="margin:-6px 0 12px" hidden><button type="button" class="liga" id="otra-clave">Usar otra contraseña</button></p>
       <label class="campo" id="c-clave">Contraseña de ese buzón<input type="password" id="clave" value="${esc(e.clave)}" autocomplete="off"></label>
       ${e.solo ? `<p class="nota"><b>${plural(e.cuantos, 'correo elegido', 'correos elegidos')}</b> en la búsqueda. Vuelven a su carpeta.</p>` : ''}
       <fieldset class="opciones" ${e.solo ? 'hidden' : ''}><legend>Qué recuperar</legend>
@@ -500,10 +542,8 @@ async function restaurar(id, previo) {
         <label class="campo">Hasta<input type="date" id="hasta" value="${esc(e.hasta || '')}"></label></div>
         <div class="cabecera"><b>Carpetas</b><button type="button" class="enlace" id="r-todas">Marcar todas</button></div>
         <ul class="filas" id="r-filas"></ul></details>
-      <details style="margin-bottom:14px"><summary class="enlace">${e.solo ? 'Otro servidor' : 'Otra copia o servidor'}</summary>
-      ${datos.buzones.length || e.otra ? `<p class="pie" style="margin:4px 0 12px" ${e.solo ? 'hidden' : ''}><button type="button" class="enlace" id="buscar">Elegir otra carpeta</button></p>` : ''}
-        <label class="campo">Servidor de correo del destino<input type="text" id="servidor" value="${esc(e.servidor)}" placeholder="Automático" spellcheck="false"></label>
-        <p class="pie sugerencia" hidden><button type="button" class="enlace" id="sugerido" hidden></button></p></details>
+      ${datos.buzones.length || e.otra ? `<p class="pie" ${e.solo ? 'hidden' : ''}><button type="button" class="liga" id="buscar">Usar otra copia</button></p>` : ''}
+      ${bloqueServidor({usuario: true, sugiere: true, titulo: 'Servidor de correo del destino', valor: e.servidor})}
       <p class="error" id="fallo" role="alert" hidden></p>
       <button class="btn naranja ancho">Continuar</button>
     </form>`);
@@ -520,6 +560,12 @@ async function restaurar(id, previo) {
     $('distinto').hidden = !c || !o || !o.includes('@') || c === o;  // lo importado no es un buzón
     $('c-clave').hidden = !!guardado();
     $('p-otra').hidden = !guardado();
+    const suyas = datos.buzones.filter(b => b.correo === c);
+    $('c-cuenta').hidden = suyas.length < 2;
+    if (suyas.length > 1) {
+      const puesto = $('servidor').value.trim() || (suyas.find(b => b.id === e.origen) || suyas[0]).servidor;
+      $('cuenta').innerHTML = suyas.map(b => `<option value="${esc(b.servidor)}" ${b.servidor === puesto ? 'selected' : ''}>${esc(b.proveedor || b.servidor)} (${esc(b.servidor)})</option>`).join('');
+    }
   };
   // qué carpetas y fechas: por defecto, todo
   let plan = null, fuera = new Set(e.fuera || []);
@@ -544,7 +590,12 @@ async function restaurar(id, previo) {
   $('r-todas').onclick = () => { fuera = new Set(); pintaCarpetas(); };
   if (e.desde || e.hasta || fuera.size) { $('d-elegir').open = true; cargaPlan(); }
   f.addEventListener('input', ev => { if (ev.target.matches('#desde, #hasta, [name=que]')) pintaCarpetas(); });
-  f.oninput = () => { sugerir($('sugerido'), $('correo').value); revisa(); };
+  $('abrir').onclick = () => verServidor($('avanzado').hidden);
+  $('puerto').value = e.puerto || '993';
+  $('usuario').value = e.usuario || '';
+  if (e.servidor || e.usuario || (e.puerto && e.puerto !== '993')) verServidor(true);
+  $('cuenta').onchange = () => { $('servidor').value = $('cuenta').value; $('clave').value = ''; otraClave = false; revisa(); };
+  f.oninput = ev => { if (ev.target.id === 'cuenta') return; sugerir($('sugerido'), $('correo').value); revisa(); };
   $('sugerido').onclick = () => { $('servidor').value = $('sugerido').dataset.servidor; revisa(); };
   sugerir($('sugerido'), $('correo').value);
   $('otra-clave').onclick = () => { otraClave = true; revisa(); $('clave').focus(); };
@@ -556,18 +607,20 @@ async function restaurar(id, previo) {
     if (!carpeta) return;
     const r = await api.mirar_copia(carpeta);
     if (r.error) return error($('fallo'), r.error);
-    restaurar(null, {origen: 'otra', otra: r, correo: r.correo.includes('@') ? r.correo : '', clave: '', que: f.que.value, servidor: $('servidor').value});
+    restaurar(null, {origen: 'otra', otra: r, correo: r.correo.includes('@') ? r.correo : '', clave: '', que: f.que.value, servidor: $('servidor').value, puerto: $('puerto').value, usuario: $('usuario').value});
   };
   revisa();
   f.onsubmit = async ev => {
     ev.preventDefault();
     Object.assign(e, {origen: $('origen').value, correo: $('correo').value.trim(), clave: guardado() ? '' : $('clave').value,
-      que: f.que.value, servidor: $('servidor').value.trim(), otraClave,
+      que: f.que.value, servidor: $('servidor').value.trim(), puerto: $('puerto').value.trim(), usuario: $('usuario').value.trim(), otraClave,
       desde: $('desde').value, hasta: $('hasta').value, fuera: [...fuera]});
     const b = datos.buzones.find(x => x.id === e.origen);
     const carpeta = e.origen === 'otra' ? e.otra.carpeta : b && b.carpeta;
     if (!carpeta) return error($('fallo'), 'Elige qué copia quieres recuperar.');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.correo)) return error($('fallo'), 'Escribe el correo de destino completo.', 'correo');
+    // la misma dirección en dos sitios: se manda el elegido, aunque no se haya tocado
+    if (!e.servidor && !$('c-cuenta').hidden) e.servidor = $('cuenta').value;
     if (!guardado() && !e.clave) return error($('fallo'), 'Escribe la contraseña del buzón de destino.', 'clave');
     const m = await api.mirar_copia(carpeta);
     if (m.error) return error($('fallo'), m.error);
@@ -582,20 +635,22 @@ async function restaurar(id, previo) {
       if (!cuantos) return error($('fallo'), 'Con esas carpetas y fechas no hay nada que recuperar.');
       if (fuera.size) solo = elegidas.map(c => ({dir: c.dir}));
     }
+    const va = await api.destino_restauracion({carpeta, correo: e.correo, servidor: e.servidor});
     const otroBuzon = (correoDeLaCopia() || '').includes('@') && e.correo.toLowerCase() !== correoDeLaCopia();
     pinta(`<h1>¿Lo <em>recuperamos</em>?</h1>
       <div class="tarjeta" style="text-align:center"><p class="cifra">${miles(cuantos)}</p><p>${cuantos === 1 ? 'correo' : 'correos'} a</p>
       <p style="font-size:var(--t-sub);font-weight:600;overflow-wrap:anywhere">${esc(e.correo)}</p>
+      <p class="quieta">${va.servidor ? `en el servidor <b>${esc(va.servidor)}</b>` : 'en el servidor de su dominio, que se busca solo'}</p>
       ${otroBuzon ? `<p class="nota" style="margin-top:12px"><b>Ojo:</b> no es el buzón de la copia (${esc(correoDeLaCopia())}).</p>` : ''}
       ${!e.solo && e.que === 'ultima' && !m.hay_ultima ? '<p class="nota" style="margin-top:12px">Esta copia es antigua: solo se puede recuperar todo lo guardado.</p>' : ''}
       <p style="color:var(--tb-gray-600);margin-top:10px">No se borra nada de ese buzón ni se repite lo que ya tiene.</p></div>
       <p class="error" id="fallo" role="alert" hidden></p>
-      <div class="fila centro"><button class="btn naranja" id="si">Recuperar</button><button class="btn claro" id="atras">Atrás</button></div>`);
+      <div class="fila centro"><button class="btn naranja" id="si">Recuperar</button><button class="btn claro" id="atras">Volver</button></div>`);
     $('atras').onclick = () => restaurar(null, e);
     $('si').onclick = async () => {
       $('si').disabled = true;
       intento = {...e};
-      const r = await api.restaurar({carpeta, correo: e.correo, clave: e.clave, que: todo ? 'todo' : 'ultima', servidor: e.servidor, solo, desde, hasta});
+      const r = await api.restaurar({carpeta, correo: e.correo, clave: e.clave, que: todo ? 'todo' : 'ultima', servidor: e.servidor, puerto: e.puerto, usuario: e.usuario, solo, desde, hasta});
       if (r.error) { $('si').disabled = false; return error($('fallo'), r.error); }
       trabajo();
     };
@@ -605,6 +660,23 @@ async function restaurar(id, previo) {
 /* ---- Buscar en la copia ---- */
 let hallazgo = null; // lo buscado y marcado, para no perderlo al volver
 let copiaAbierta = null; // una copia de otro, abierta solo para mirarla
+let enVentana = false; // el visor suelto en su propia ventana: solo lee
+
+async function modoVisor(cual) {
+  enVentana = true;
+  document.body.classList.add('ventana-visor');
+  await carga();
+  copiaAbierta = {id: 'copia', ...cual};
+  await explorar('copia');
+}
+
+// lo pide la ventana del visor: se recupera aquí
+async function restaurarDesdeVisor(q) {
+  datos = await api.inicio();
+  const suyo = datos.buzones.find(x => x.carpeta === q.carpeta);
+  copiaAbierta = {id: 'copia', carpeta: q.carpeta, correo: q.correo};
+  await restaurarDe(suyo || copiaAbierta, q.solo, q.cuantos);
+}
 
 // sin configurar su buzón: se elige la carpeta y se lee lo que hay
 async function abrirCopia() {
@@ -629,19 +701,24 @@ async function explorar(id) {
   const h = hallazgo;
   if (vuelta.vista !== 'explorar') h.desde = vuelta;
   vuelta = h.desde || {vista: 'inicio'};
-  pinta(`${VOLVER}<h1>Tu correo <em>guardado</em></h1>${quien(b.correo)}
+  pinta(`${VOLVER}<div class="v-barra">
+      <h1>${esc(b.correo)}</h1>
+      <input type="search" id="texto" value="${esc(h.texto)}" placeholder="Buscar persona, dirección o asunto" aria-label="Buscar" autocomplete="off" spellcheck="false">
+      <label class="check" data-tip="Tarda más: abre cada correo"><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}> En el texto</label>
+      <label class="check" data-tip="Los que en la última copia ya no estaban en el buzón, se borraran desde donde fuera"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}> Solo borrados</label>
+      <button type="button" class="icono" id="otra-ventana" data-tip="Abrir en otra ventana" aria-label="Abrir en otra ventana"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/></svg></button>
+    </div>
     <div class="visor">
       <div class="tarjeta lateral">
         <nav class="arbol" id="arbol" aria-label="Carpetas"></nav>
+        <div class="pila">
         <button type="button" class="enlace" id="mbox" data-tip="Un archivo por carpeta, para Thunderbird y otros programas">Exportar a MBOX</button>
-        <p class="quieta" id="mbox-estado" role="status"></p>
         <button type="button" class="enlace" data-accion="abrircopia" data-tip="Una copia hecha en otro ordenador o guardada en un NAS">Abrir otra copia</button>
-        <button type="button" class="enlace" data-accion="abrirarchivo" data-tip="Outlook (PST u OST), MBOX o EML. Cierra Outlook antes">Abrir un PST</button>
+        <button type="button" class="enlace" data-accion="abrirarchivo" data-tip="Outlook (PST u OST), MBOX o EML. Cierra Outlook antes">Abrir un archivo</button>
+        </div>
+        <p class="quieta" id="mbox-estado" role="status"></p>
       </div>
-      <section class="tarjeta">
-        <label class="campo">Buscar<input type="search" id="texto" value="${esc(h.texto)}" placeholder="Persona, dirección o asunto" autocomplete="off" spellcheck="false"></label>
-        <label class="check"><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}> Buscar también dentro del texto (tarda más)</label>
-        <label class="check"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}> Solo los que ya no están en el buzón</label>
+      <section class="tarjeta lista-c">
         <p class="quieta" id="cuantos" role="status">Leyendo la copia… La primera vez puede tardar.</p>
         <button class="enlace" id="entera" hidden></button>
         <ul class="correos" id="correos"></ul>
@@ -650,8 +727,9 @@ async function explorar(id) {
         <div class="barra" id="barra" hidden><span id="marcados"></span><button class="btn naranja" id="recuperar">Recuperar</button></div>
       </section>
       <section class="tarjeta lectura" id="lectura">
-        <p class="quieta" id="l-nada">Pulsa un correo para leerlo aquí.</p>
         <div id="l-correo" hidden>
+          <div class="l-barra"><button type="button" class="enlace" id="l-volver">← Volver a la lista</button>
+            <span id="l-donde" class="quieta"></span><button type="button" class="icono" id="l-antes" aria-label="Más reciente">‹</button><button type="button" class="icono" id="l-despues" aria-label="Más antiguo">›</button></div>
           <h2 id="l-asunto"></h2><p id="l-datos"></p>
           <ul class="adjuntos" id="l-adjuntos"></ul>
           <div class="fila"><button class="btn naranja mini" id="l-restaurar">Recuperar este correo</button><button class="btn claro mini" id="l-abrir">Abrir en mi programa de correo</button></div>
@@ -663,6 +741,12 @@ async function explorar(id) {
       </section>
     </div>`);
   app.querySelector('.pantalla').classList.add('visor-p');
+  document.body.classList.add('en-visor');
+  $('otra-ventana').hidden = enVentana;
+  $('otra-ventana').onclick = async () => {
+    const r = await api.abrir_visor({carpeta: b.carpeta, correo: b.correo});
+    if (r.error) error($('fallo'), r.error);
+  };
   let turno = 0, espera, vistos = [];
   const barra = () => {
     $('barra').hidden = !h.marcados.size;
@@ -670,29 +754,48 @@ async function explorar(id) {
   };
   const restaurarEstos = (solo, cuantos) => restaurarDe(b, solo, cuantos);
   const senalar = () => {
-    for (const fila of $('correos').querySelectorAll('button')) {
+    for (const fila of $('correos').querySelectorAll('.fila-c')) {
       const m = vistos[fila.dataset.i];
       fila.toggleAttribute('aria-current', m.dir + '/' + m.clave === h.abierto);
     }
   };
+  let arribaLista = 0;
   const abrir = async i => {
-    const m = vistos[i];
+    const m = vistos[i = +i];
+    if (!app.querySelector('.visor.leyendo')) arribaLista = app.querySelector('.lista-c').scrollTop;
     h.abierto = m.dir + '/' + m.clave;
     senalar();
+    $('l-donde').textContent = `${miles(i + 1)} de ${miles(vistos.length)}`;
+    $('l-antes').disabled = !i;
+    $('l-despues').disabled = i === vistos.length - 1;
+    $('l-antes').onclick = () => abrir(i - 1);
+    $('l-despues').onclick = () => abrir(i + 1);
     await abrirCorreo(b, m);
   };
+  const cerrar = () => {
+    app.querySelector('.visor').classList.remove('leyendo');
+    $('l-correo').hidden = true;
+    app.querySelector('.lista-c').scrollTop = arribaLista;
+    const fila = $('correos').querySelector('button[aria-current]');
+    h.abierto = '';
+    if (fila) fila.focus({preventScroll: true});
+    senalar();
+  };
+  $('l-volver').onclick = cerrar;
+  $('lectura').onkeydown = e => { if (e.key === 'Escape') cerrar(); };
   const arbol = carpetas => {
-    const orden = [...carpetas].sort((x, y) => (x.nombre !== 'Entrada') - (y.nombre !== 'Entrada') || x.nombre.localeCompare(y.nombre, 'es'));
+    const puesto = n => ({Entrada: 0, Enviados: 1, Borradores: 2, Spam: 4, Papelera: 5})[carpetaLlana(n)] ?? 3;
+    const orden = [...carpetas].sort((x, y) => puesto(x.nombre) - puesto(y.nombre) || x.nombre.localeCompare(y.nombre, 'es'));
     const todas = carpetas.reduce((s, c) => s + c.n, 0), nombres = orden.map(c => c.nombre);
     const fila = (dir, nombre, n, hondo) => `<button type="button" data-dir="${esc(dir)}" ${dir === h.dir ? 'aria-current="true"' : ''} style="--hondo:${hondo}"><span>${esc(nombre)}</span><small>${miles(n)}</small></button>`;
     $('arbol').innerHTML = fila('', 'Todas las carpetas', todas, 0) + orden.map(c => {
       // subcarpeta solo si la de arriba está en la lista: «Sr. Pérez» no es una
       const padres = nombres.filter(p => c.nombre.startsWith(p + '/') || c.nombre.startsWith(p + '.'));
       const padre = padres.sort((x, y) => y.length - x.length)[0];
-      return fila(c.id, padre ? c.nombre.slice(padre.length + 1) : c.nombre, c.n, padres.length);
+      return fila(c.id, carpetaLlana(padre ? c.nombre.slice(padre.length + 1) : c.nombre), c.n, padres.length);
     }).join('');
     for (const boton of $('arbol').querySelectorAll('button')) boton.onclick = () => { h.dir = boton.dataset.dir; h.ver = 100; busca(); };
-    $('mbox').textContent = h.dir ? 'Exportar esta carpeta a MBOX' : 'Exportar todo a MBOX';
+    $('mbox').textContent = h.dir ? 'Exportar carpeta' : 'Exportar todo';
   };
   const busca = async () => {
     const mio = ++turno;
@@ -707,22 +810,23 @@ async function explorar(id) {
     const c = r.carpetas.find(x => x.id === h.dir);
     $('entera').hidden = !c || !c.n || !!h.texto || h.borrados;
     if (c) { $('entera').textContent = `Recuperar la carpeta entera (${miles(c.n)})`; $('entera').onclick = () => restaurarEstos([{dir: c.id}], c.n); }
-    $('correos').innerHTML = r.correos.map((m, i) => `<li>
+    $('correos').innerHTML = r.correos.map((m, i) => `<li data-i="${i}">
       <input type="checkbox" data-i="${i}" ${h.marcados.has(m.dir + '/' + m.clave) ? 'checked' : ''} aria-label="Marcar ${esc(m.asunto)}">
-      <button type="button" data-i="${i}"><b>${esc(m.de || '(sin remitente)')}</b><span>${esc(m.asunto || '(sin asunto)')}</span>
-      <small>${m.fecha ? esc(new Date(m.fecha).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'})) + ' · ' : ''}${esc(m.carpeta)}${m.borrado ? ' · ya no está en el buzón' : ''}</small></button></li>`).join('');
+      <button type="button" class="fila-c" data-i="${i}"><b>${esc(soloNombre(m.de) || '(sin remitente)')}</b>
+      <span class="que">${h.dir ? '' : `<small>${esc(carpetaLlana(m.carpeta))}</small>`}${m.borrado ? '<em>borrado</em>' : ''}<span class="asunto">${esc(m.asunto || '(sin asunto)')}</span></span>
+      <time>${esc(fechaCorta(m.fecha))}</time></button></li>`).join('');
     for (const casilla of $('correos').querySelectorAll('input')) casilla.onchange = () => {
       const m = vistos[casilla.dataset.i], clave = m.dir + '/' + m.clave;
       casilla.checked ? h.marcados.add(clave) : h.marcados.delete(clave);
       barra();
     };
-    for (const fila of $('correos').querySelectorAll('button')) {
+    for (const fila of $('correos').querySelectorAll('.fila-c')) {
       fila.onclick = () => abrir(fila.dataset.i);
       fila.onkeydown = e => {  // flechas: pasar de un correo a otro
         const paso = {ArrowDown: 1, ArrowUp: -1}[e.key];
-        const otra = paso && $('correos').querySelectorAll('button')[+fila.dataset.i + paso];
+        const otra = paso && $('correos').querySelectorAll('.fila-c')[+fila.dataset.i + paso];
         if (!otra) return;
-        e.preventDefault(); otra.focus(); if (anchaLectura()) abrir(otra.dataset.i);
+        e.preventDefault(); otra.focus();
       };
     }
     senalar();
@@ -750,11 +854,28 @@ async function explorar(id) {
   busca();
 }
 
+// los nombres que pone el servidor, como los diría cualquiera
+const CARPETAS = {sent: 'Enviados', 'sent items': 'Enviados', 'sent messages': 'Enviados', drafts: 'Borradores',
+  trash: 'Papelera', 'deleted items': 'Papelera', 'deleted messages': 'Papelera', junk: 'Spam', spam: 'Spam',
+  'junk e-mail': 'Spam', archive: 'Archivo'};
+const carpetaLlana = n => n.split(/([./])/).map(t => CARPETAS[t.toLowerCase()] || t).join('');
+const soloNombre = de => {  // sin expresiones que se atasquen con un remitente enorme
+  const n = de.trimEnd(), i = n.endsWith('>') ? n.lastIndexOf('<') : -1;
+  return (i < 0 ? n : n.slice(0, i)).trim().replace(/^"(.*)"$/, '$1') || de;
+};
+const fechaCorta = f => {
+  if (!f) return '';
+  const d = new Date(f), hoy = new Date();
+  return d.toDateString() === hoy.toDateString() ? d.toLocaleTimeString('es-ES', {hour: '2-digit', minute: '2-digit'})
+    : d.toLocaleDateString('es-ES', d.getFullYear() === hoy.getFullYear() ? {day: 'numeric', month: 'short'} : {day: 'numeric', month: 'numeric', year: '2-digit'});
+};
+
 // con sitio, el correo se lee al lado; si no, en una ventana
-const anchaLectura = () => matchMedia('(min-width: 1100px)').matches;
+const anchaLectura = () => !!$('l-correo');
 
 // de un archivo importado no se sabe el buzón: se restaura como «otra copia»
 async function restaurarDe(b, solo, cuantos) {
+  if (enVentana) return api.recuperar_en_principal({carpeta: b.carpeta, correo: b.correo, solo, cuantos});
   vuelta = {vista: 'explorar', id: b.id};
   const suya = datos.buzones.includes(b);
   const otra = suya ? null : await api.mirar_copia(b.carpeta);
@@ -780,7 +901,7 @@ async function abrirCorreo(b, m) {
   $(p + 'abrir').onclick = async () => { const r = await api.abrir_correo(quien); if (r.error) error($(p + 'fallo'), r.error); };
   $(p + 'restaurar').onclick = () => { if (!lado) $('dlg-correo').close(); restaurarDe(b, [{dir: m.dir, clave: m.clave}], 1); };
   if (!lado) return $('dlg-correo').showModal();
-  $('l-nada').hidden = true;
+  app.querySelector('.visor').classList.add('leyendo');
   $('l-correo').hidden = false;
   $('lectura').scrollTop = 0;
 }
@@ -802,7 +923,7 @@ function hojaDe(codigo, imagenes) {
     if (e.localName === 'img' && suya) e.setAttribute('src', suya);
     else { e.removeAttribute('src'); fuera++; }
   }
-  const estilos = [...doc.querySelectorAll('style')].map(e => e.textContent).join('\n').replace(/<\/style/gi, '');
+  const estilos = [...doc.querySelectorAll('style')].map(e => e.textContent).join('\n').replace(/</g, '\\3C ');
   for (const e of doc.querySelectorAll('style')) e.remove();
   return {fuera, html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <style>html{background:#fff;color:#111;font:14px/1.5 sans-serif;overflow-wrap:anywhere}img{max-width:100%}img:not([height]){height:auto}[data-enlace]{color:#06c;text-decoration:underline}</style>

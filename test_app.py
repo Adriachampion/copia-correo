@@ -21,6 +21,19 @@ import test_copia_correo as base
 from test_copia_correo import FECHA, correo
 
 
+class Arranque(unittest.TestCase):
+    def test_abrir_el_programa_crea_la_ventana(self):
+        webview = mock.MagicMock()
+        with mock.patch.dict("sys.modules", {"webview": webview}), \
+                mock.patch("app.ya_abierta", return_value=False), \
+                mock.patch("app.hay_webview2", return_value=True), \
+                mock.patch("app.app_api") as api, mock.patch("app.bz.preferencias", return_value={"bandeja": False}):
+            api.publicos.return_value = []
+            app.main([])
+        webview.create_window.assert_called_once()
+        webview.start.assert_called_once()
+
+
 class Aplicacion(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -114,6 +127,14 @@ class Aplicacion(unittest.TestCase):
         self.assertEqual([], self.api.cola()["esperan"])
         sigue.set()
         self.esperar()
+
+    def test_varias_cuentas_con_servidor_y_puerto_puestos_a_mano(self):
+        for mal in ({"servidor": "http://x/y"}, {"puerto": "no"}):
+            self.assertIn("error", self.api.alta_varias({"lista": "a@b.es x", **mal}))
+        with mock.patch.object(self.api, "_alta", return_value={"error": "no"}) as alta:
+            self.api.alta_varias({"lista": "a@b.es x", "servidor": "mail.b.es", "puerto": "143"})
+            self.esperar()
+        self.assertEqual(("mail.b.es", "143"), tuple(alta.call_args[0][0][k] for k in ("servidor", "puerto")))
 
     def test_alta_rechaza_datos_malos(self):
         for mal, campo in (({"correo": "ana"}, "correo"), ({"clave": ""}, "clave"),

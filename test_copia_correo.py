@@ -7,6 +7,7 @@ import socketserver
 import tempfile
 import threading
 import unittest
+from datetime import datetime
 from unittest import mock
 from pathlib import Path
 
@@ -316,6 +317,15 @@ class Pruebas(unittest.TestCase):
         self.assertNotEqual(leidas.leer("s", "a@b.c"), leidas.leer("s", "d@b.c"))
         with self.assertRaises(FileExistsError):
             cc.generar_claves(["a@b.c"], bloc)
+
+
+class Fechas(unittest.TestCase):
+    def test_la_lectura_rapida_da_lo_mismo_que_la_de_siempre(self):
+        for fecha in ("05-Jan-2020 10:00:00 +0100", " 5-feb-1969 23:59:59 -0730", "29-Feb-2024 00:00:00 +0000"):
+            lenta = datetime.strptime(fecha.strip(), "%d-%b-%Y %H:%M:%S %z").timestamp()
+            self.assertEqual(lenta, cc.instante(fecha))
+        for rara in ("31-Feb-2020 10:00:00 +0100", "ayer", ""):
+            self.assertEqual(rara, cc.instante(rara))
 
 
 if __name__ == "__main__":

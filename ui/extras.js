@@ -175,7 +175,7 @@ async function grandes(id) {
   pinta(`${VOLVER}<h1>Lo que más <em>ocupa</em></h1>${quien(b.correo)}<div class="tarjeta"><p class="quieta" id="cuantos" role="status">Mirando la copia…</p>
     <ul class="correos" id="correos"></ul><p class="error" id="fallo" role="alert" hidden></p>
     <button class="btn naranja ancho" id="sacar" hidden>Guardar sus adjuntos en una carpeta</button>
-    <p class="quieta">Para liberar sitio en el buzón, bórralos desde tu correo o usa ${b.tipo === 'google' || b.archivado ? '«Liberar espacio»' : `<button type="button" class="enlace" data-accion="liberar" data-id="${id}">Liberar espacio</button>`}. La copia los conserva según el plazo del buzón.</p></div>`);
+    <p class="quieta">Para liberar sitio en el buzón, bórralos desde tu correo o usa ${b.tipo === 'google' || b.archivado ? '«Liberar espacio»' : `<button type="button" class="liga" data-accion="liberar" data-id="${id}">Liberar espacio</button>`}. La copia los conserva según el plazo del buzón.</p></div>`);
   vuelta = {vista: 'ficha', id};
   const r = await api.grandes(id);
   if (!$('correos')) return;
@@ -243,7 +243,7 @@ async function migracion() {
   await carga();
   seccion('recuperar');
   vuelta = {vista: 'recuperar'};
-  const m = {servidor: '', paso: 0, ids: [], ...preferencias.migracion};
+  const m = {servidor: '', puerto: '993', paso: 0, ids: [], ...preferencias.migracion};
   const los = activos().filter(b => m.ids.includes(b.id));
   if (!los.length) m.paso = 0;
   const guarda = cambios => { Object.assign(m, cambios); return guardaPreferencias({migracion: {...m}}); };
@@ -254,6 +254,7 @@ async function migracion() {
   const cuerpo = [
     () => `<label class="campo">Servidor de correo nuevo<input type="text" id="servidor" value="${esc(m.servidor)}" placeholder="mail.tuempresa.com" spellcheck="false"></label>
       <p class="quieta">Usa un nombre que ya apunte al servidor nuevo (el que te da el proveedor), no tu dominio de siempre.</p>
+      <details><summary class="enlace">Otro puerto</summary><label class="campo">Puerto (normalmente 993)<input type="text" inputmode="numeric" id="puerto" value="${esc(m.puerto)}"></label></details>
       <ul class="filas">${activos().map(b => `<li><label class="check"><input type="checkbox" data-id="${b.id}" ${!m.ids.length || m.ids.includes(b.id) ? 'checked' : ''}><span>${esc(b.correo)}</span></label></li>`).join('')}</ul>
       <p class="quieta" style="margin-bottom:14px">Antes, crea en el servidor nuevo las mismas cuentas.</p><button class="btn naranja ancho" id="seguir">Empezar</button>`,
     () => `<p>Copia completa y comprobada de ${plural(los.length, 'buzón', 'buzones')}.</p><button class="btn naranja ancho" id="copiar">Copiar ahora</button><button class="btn claro ancho" data-va="2">Ya está copiado</button>`,
@@ -267,7 +268,7 @@ async function migracion() {
     () => `<p>Los buzones pasan a copiarse desde <b>${esc(m.servidor)}</b>. Las copias se quedan donde están.</p>
       <p class="quieta">La primera copia desde el servidor nuevo vuelve a bajar todo: ocupará el doble. El plazo de lo borrado y la limpieza del servidor se apagan: actívalos de nuevo cuando esté todo.</p>${claves()}
       <button class="btn naranja ancho" id="cambiar">Cambiar el servidor</button><button class="btn claro ancho" id="acabar">Terminar sin cambiar</button>`];
-  pinta(`${VOLVER}<h1>Cambio de <em>hosting</em></h1>
+  pinta(`${VOLVER}<h1>Cambio de <em>proveedor</em></h1>
     <ol class="pasos">${PASOS.map((p, i) => `<li class="${i === m.paso ? 'aqui' : i < m.paso ? 'hecho' : ''}"${i === m.paso ? ' aria-current="step"' : ''}>${p}</li>`).join('')}</ol>
     <div class="tarjeta">${cuerpo[m.paso]()}<p class="error" id="fallo" role="alert" hidden></p></div>
     ${m.paso ? '<div class="otras"><button type="button" class="enlace" data-va="0">Cambiar buzones o servidor</button></div>' : ''}`, false, false);
@@ -284,7 +285,7 @@ async function migracion() {
     const doble = marcados_.find((c, i) => marcados_.indexOf(c) !== i);
     if (doble) return error($('fallo'), `Marca solo uno de los dos buzones ${doble}.`);
     resultadoComparar = null;
-    await guarda({servidor, ids});
+    await guarda({servidor, ids, puerto: $('puerto').value.trim() || '993'});
     va(1);
   };
   if ($('copiar')) $('copiar').onclick = async () => {
@@ -297,13 +298,13 @@ async function migracion() {
     const claves_ = clavesDe($('claves').value);
     const faltan = los.filter(b => !claves_[b.correo]);
     if (faltan.length) return error($('fallo'), 'Falta la contraseña de ' + faltan.map(b => b.correo).join(', '), 'claves');
-    const r = await api.restaurar_varias({ids: los.map(b => b.id), lista: los.map(b => `${b.correo} ${claves_[b.correo]}`).join('\n'), servidor: m.servidor, que: 'todo'});
+    const r = await api.restaurar_varias({ids: los.map(b => b.id), lista: los.map(b => `${b.correo} ${claves_[b.correo]}`).join('\n'), servidor: m.servidor, puerto: m.puerto, que: 'todo'});
     if (r.error) return error($('fallo'), r.error);
     await guarda({paso: 3});
     trabajo();
   };
   if ($('comparar')) $('comparar').onclick = async () => {
-    const r = await api.comparar({servidor: m.servidor, ids: m.ids, claves: clavesDe($('claves').value)});
+    const r = await api.comparar({servidor: m.servidor, puerto: m.puerto, ids: m.ids, claves: clavesDe($('claves').value)});
     if (r.error) return error($('fallo'), r.error);
     trabajo();
   };
@@ -313,7 +314,7 @@ async function migracion() {
     $('cambiar').disabled = true;
     for (const b of los) {
       if (b.servidor.toLowerCase() === m.servidor) continue;
-      const r = await api.cambiar_servidor(b.id, m.servidor, claves_[b.correo] || '');
+      const r = await api.cambiar_servidor(b.id, m.servidor, claves_[b.correo] || '', m.puerto);
       if (r.falta_clave) fallan.push(`${b.correo}: falta su contraseña.`);
       else if (r.error) fallan.push(`${b.correo}: ${r.error}`);
     }

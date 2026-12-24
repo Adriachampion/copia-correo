@@ -53,6 +53,7 @@ def liberados(carpeta):
 def direccion(de):
     """La dirección de un «De:», en minúsculas; vacía si no se sabe. La última
     entre ángulos: el nombre visible puede llevar otra para despistar."""
+    de = de[-1000:]  # uno enorme y retorcido dejaría el programa colgado
     angulos = re.findall(r"<([^<>\s]+@[^<>\s]+)>", de)
     sueltas = angulos or re.findall(r"[^\s<>,;:()\[\]\"']+@[^\s<>,;:()\[\]\"']+", de)
     return sueltas[-1].casefold() if sueltas else ""
@@ -108,7 +109,8 @@ def filtro(datos):
     if not todos and (not isinstance(antes, (int, float)) or isinstance(antes, bool)):
         raise ValueError("falta la fecha")
     remitente = datos.get("remitente") or ""
-    if not isinstance(remitente, str):  # un filtro que no se entiende no puede ampliar el borrado
+    # un filtro que no se entiende no puede ampliar el borrado: «solo espacios» no es «cualquiera»
+    if not isinstance(remitente, str) or (remitente and not remitente.strip()):
         raise ValueError("remitente no válido")
     return {"todos": todos, "antes": None if todos else float(antes),
             "carpetas": {str(c) for c in datos.get("carpetas") or ()},
@@ -252,6 +254,10 @@ def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas):
                      or cc.instante(ahora["fecha"]) != cc.instante(str(ficha["fecha"]))):
             cuerpo = buzon.mensaje(uid)  # no cuadra: se compara el contenido entero
             sano = cuerpo is not None and hashlib.sha256(cuerpo).hexdigest() == ficha["sha256"]
+        # quién lo manda se vuelve a mirar en el propio correo, no en lo anotado
+        if sano and f["remitente"]:
+            mio = buscar._o_nada(carpeta / f"{clave}.eml") or {}
+            sano = direccion(str(mio.get("de", ""))) == f["remitente"]
         if sano:
             seguros.append((uid, clave, ficha))
         else:

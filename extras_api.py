@@ -45,7 +45,8 @@ def borrar_lo_copiado(carpeta):
             if dentro.name != "carpeta.json":
                 shutil.rmtree(dentro) if dentro.is_dir() else dentro.unlink()
         shutil.rmtree(sitio)
-    (carpeta / "resumen.json").unlink(missing_ok=True)
+    for marca in ("resumen.json", "cuenta.json", ".en-uso"):
+        (carpeta / marca).unlink(missing_ok=True)
     if carpeta.is_dir() and not any(carpeta.iterdir()):
         carpeta.rmdir()
 
@@ -540,6 +541,8 @@ class Extras:
             return {"error": "Ese plazo no vale."}
         if sin_copia and not (buzon.get("ultima_correcta") and carpeta.is_dir()):
             return {"error": "No hay ninguna copia completa que archivar."}
+        if not sin_copia and not clave and (buzon.get("ultima") or {}).get("clave_mal"):
+            return {"falta_clave": True}  # la guardada ya no vale: pedir la nueva
         clave = "" if sin_copia else str(clave) or self._clave_de(buzon)
         if not clave and not sin_copia:
             return {"falta_clave": True}
@@ -616,6 +619,9 @@ class Extras:
         claves = {str(k).lower(): str(v) for k, v in (datos.get("claves") or {}).items()}
         ids = datos.get("ids") or []
         lista = [b for b in bz.cargar() if b["id"] in ids]
+        puerto = str(datos.get("puerto") or bz.PUERTO).strip()
+        if not puerto.isdigit() or not 0 < int(puerto) < 65536:
+            return {"error": "El puerto IMAP es un número. Lo normal es 993."}
         if not lista:
             return {"error": "Marca algún buzón."}
 
@@ -635,7 +641,7 @@ class Extras:
                     if not clave:
                         fila["problema"] = "Falta su contraseña en el servidor nuevo."
                         continue
-                    sesion = self._sesion_en(b, servidor, clave)
+                    sesion = self._sesion_en(b, servidor, clave, int(puerto))
                     try:
                         for nombre, _ in sesion.carpetas():
                             fila["nuevo"] += (sesion.estado(nombre) or {}).get("MESSAGES", 0)
@@ -650,7 +656,7 @@ class Extras:
 
         return self._lanzar({"tipo": "comparar", "correo": ""}, funcion)
 
-    def cambiar_servidor(self, ident, servidor, clave=""):
+    def cambiar_servidor(self, ident, servidor, clave="", puerto="", usuario=""):
         """El mismo buzón, en su hosting nuevo. La carpeta de la copia no se mueve."""
         buzon, carpeta = self._de(ident)
         servidor = str(servidor).strip().lower()
@@ -658,22 +664,41 @@ class Extras:
             return {"error": "Ese buzón ya no está."}
         if not bz.SERVIDOR.match(servidor) or "." not in servidor:
             return {"error": "Ese nombre de servidor no es válido."}
-        if servidor == buzon["servidor"].lower():
+        mismo = servidor == buzon["servidor"].lower()
+        usuario = str(usuario).strip() or buzon["usuario"]
+        puerto = str(puerto).strip() or str(buzon.get("puerto", bz.PUERTO) if mismo else bz.PUERTO)
+        if not puerto.isdigit() or not 0 < int(puerto) < 65536:
+            return {"error": "El puerto IMAP es un número. Lo normal es 993."}
+        puerto = int(puerto)
+        if mismo and puerto == buzon.get("puerto", bz.PUERTO) and usuario == buzon["usuario"]:
             return {"error": "Ya usa ese servidor."}
-        if any(bz.misma_cuenta(b, buzon["correo"], servidor) for b in bz.cargar()):
+        if any(b["id"] != ident and bz.misma_cuenta(b, buzon["correo"], servidor) for b in bz.cargar()):
             return {"error": "Esa cuenta en ese servidor ya está en la lista."}
         clave = str(clave)  # la guardada es solo para el servidor antiguo
         if not clave:
             return {"falta_clave": True}
+        tipo = bz.tipo_de_cuenta(buzon["correo"], servidor, self._mx)
+        if tipo == "google":
+            clave = clave.replace(" ", "")
         try:
             with bz.bloqueo(ident):
-                sesion = self._sesion_en(buzon, servidor, clave)
+                sesion = self._sesion_en(buzon, servidor, clave, puerto, usuario)
+                if mismo:  # solo el puerto o el usuario: la copia sigue siendo la misma
+                    sesion.cerrar()
+                    if buzon["recordar"]:
+                        almacen.guardar(servidor, usuario, clave)
+                        if usuario != buzon["usuario"]:
+                            self._olvidar_clave(buzon)
+                    else:
+                        self._claves[ident] = clave
+                    bz.actualizar(ident, puerto=puerto, usuario=usuario)
+                    return {}
                 try:
                     self._separar(sesion, carpeta)
                 finally:
                     sesion.cerrar()
                 if buzon["recordar"]:
-                    almacen.guardar(servidor, buzon["usuario"], clave)
+                    almacen.guardar(servidor, usuario, clave)
                 else:
                     self._claves[ident] = clave
                 self._olvidar_clave(buzon)
@@ -686,8 +711,10 @@ class Extras:
                     ("la limpieza del servidor", buzon.get("limpieza")),
                     ("las direcciones de contactos y calendario", agenda != (buzon.get("agenda") or {})))
                     if habia]
-                bz.actualizar(ident, servidor=servidor, puerto=993, conservar=0, limpieza=0,
-                              agenda=agenda, carpeta=bz.carpeta_de(buzon).name)
+                bz.actualizar(ident, servidor=servidor, puerto=puerto, usuario=usuario, tipo=tipo,
+                              conservar=0, limpieza=0, agenda=agenda, carpeta=bz.carpeta_de(buzon).name)
+                bz.anotar_dueno({**buzon, "servidor": servidor})
+                bz.anotar_dueno({**buzon, "servidor": servidor})
         except bz.Ocupado:
             return {"error": "Espera a que termine la copia."}
         except (*ERRORES, cc.ErrorDisco) as error:

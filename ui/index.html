@@ -14,17 +14,16 @@
   <button type="button" data-ir="inicio" data-nombre="Inicio" aria-label="Inicio"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z"/></svg><span>Inicio</span></button>
   <button type="button" data-ir="buzones" data-nombre="Buzones" aria-label="Buzones"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4Z"/><path d="m4 7 8 6 8-6"/></svg><span>Buzones</span></button>
   <button type="button" data-ir="nuevo" data-nombre="Añadir" aria-label="Añadir"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Añadir</span></button>
-  <button type="button" data-ir="buscar" data-nombre="Buscar" aria-label="Buscar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Buscar</span></button>
+  <button type="button" data-ir="buscar" data-nombre="Consultar correo" aria-label="Consultar correo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Consultar</span></button>
   <button type="button" data-ir="recuperar" data-nombre="Recuperar" aria-label="Recuperar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>Recuperar</span></button>
-  <button type="button" data-ir="actividad" data-nombre="Actividad" aria-label="Actividad"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Actividad</span></button>
+  <button type="button" data-ir="actividad" data-nombre="Tareas" aria-label="Tareas"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Tareas</span></button>
   <div class="al-final"></div>
   <button type="button" data-ir="ajustes" data-nombre="Ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
   <button type="button" data-ir="ayuda" data-nombre="Ayuda" aria-label="Ayuda"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.2 9a2.9 2.9 0 1 1 4.3 2.6c-1 .6-1.5 1.2-1.5 2.4M12 18h.01"/></svg><span>Ayuda</span></button>
 </nav>
 <div id="resto">
-  <header><div id="atras"></div><img src="logo.svg" alt="Thebits"></header>
-  <main id="app"></main>
-  <footer>© <span id="anio"></span> Thebits Tech Solutions<span id="version"></span><button type="button" class="enlace" id="nueva-v" hidden>Hay una versión nueva</button></footer>
+    <main id="app"></main>
+  <footer><img src="logo.svg" alt="Thebits"><small>© <span id="anio"></span> Thebits Tech Solutions<span id="version"></span></small><button type="button" class="enlace" id="nueva-v" hidden>Hay una versión nueva</button></footer>
 </div>
 <aside id="cola" aria-label="Cola de tareas" hidden>
   <button type="button" id="cola-cabeza" aria-expanded="true"><b id="cola-titulo"></b><span aria-hidden="true">▾</span></button>
@@ -79,6 +78,17 @@
     <select id="s-texto" aria-labelledby="t-texto"></select>
     <datalist id="l-texto"></datalist>
     <div class="fila centro"><button class="btn naranja" value="si" id="si-texto"></button><button class="btn claro" value="no" formnovalidate>Volver</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-servidor" aria-labelledby="t-servidor">
+  <h2 id="t-servidor"></h2>
+  <p>Si cambias de servidor, la próxima copia vuelve a bajar todo, y el plazo de borrado y la limpieza se apagan.</p>
+  <form method="dialog" autocomplete="off">
+    <label class="campo">Servidor de correo<input type="text" id="s-servidor" required spellcheck="false"></label>
+    <label class="campo">Puerto (normalmente 993)<input type="text" inputmode="numeric" id="s-puerto" required></label>
+    <label class="campo">Usuario<input type="text" id="s-usuario" required spellcheck="false"></label>
+    <label class="campo">Contraseña en ese servidor<input type="password" id="s-clave" required></label>
+    <div class="fila centro"><button class="btn naranja" value="si">Guardar</button><button class="btn claro" value="no" formnovalidate>Volver</button></div>
   </form>
 </dialog>
 <dialog id="dlg-borrar" aria-labelledby="b-titulo" aria-describedby="b-texto">

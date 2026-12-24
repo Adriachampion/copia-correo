@@ -111,7 +111,7 @@ async function liberarEspacio(id) {
     if (c.name === 'meses') f.meses = +c.value;
     else if (c.name === 'peso') f.peso = +c.value;
     else if (c.id === 'fecha') f.fecha = c.value;
-    else if (c.id === 'de') f.de = c.value;
+    else if (c.id === 'de') f.de = c.value.trim();
     else if (c.id === 'leidos') f.leidos = c.checked;
     else if (c.id === 'estrella') f.estrella = c.checked;
     else if (c.dataset.i) c.checked ? f.marcadas.add(plan.carpetas[c.dataset.i].dir) : f.marcadas.delete(plan.carpetas[c.dataset.i].dir);

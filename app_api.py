@@ -179,12 +179,20 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, p
         raise Aviso("Está archivado. Pulsa «Volver a activar» para copiarlo.")
     carpeta = ruta_larga(bz.carpeta_de(buzon))
     resultado = {"estado": "fallo", "correos": 0, "bytes": 0, "problemas": [], "faltan": 0}
+    try:  # otro disco con la misma letra: se bajaría todo otra vez y parecería correcta
+        perdida = bool(buzon.get("ultima_correcta")) and not (carpeta / "resumen.json").is_file()
+    except OSError:
+        perdida = True
     try:
         with bz.bloqueo(ident):
             # si el proceso muere a medias, Inicio no debe seguir diciendo "correcta"
             bz.actualizar(ident, correos_correctos=guardados(buzon),
                           ultima={**resultado, "estado": "interrumpida",
                                          "fecha": datetime.now().isoformat(timespec="seconds")})
+            if perdida:
+                resultado["falta_copia"] = True
+                raise Aviso("La copia anterior no está donde se guardó. ¿Está conectado el disco de "
+                            "siempre? Si la has borrado tú, pulsa otra vez «Copiar ahora».")
             sesion = abrir_sesion(buzon, clave, conexion)
             ajustes = bz.preferencias()
             if ajustes["limite"]:
@@ -203,8 +211,10 @@ def hacer_copia(ident, clave, conexion=cc.conectar, progreso=None, parar=None, p
                                         "¿Está conectado el disco?") from None
                 if shutil.disk_usage(carpeta).free < MARGEN_DISCO:
                     raise Aviso("No queda sitio en el disco de destino.")
-                resumen = cc.copiar_buzon(sesion, carpeta, aviso=lambda t: None,
-                                          progreso=progreso, parar=parar)
+                with bz.bloqueo_de_carpeta(carpeta):
+                    resumen = cc.copiar_buzon(sesion, carpeta, aviso=lambda t: None,
+                                              progreso=progreso, parar=parar)
+                bz.anotar_dueno(buzon)
             finally:
                 sesion.cerrar()
             if progreso:
@@ -571,6 +581,13 @@ class Api(extras_api.Extras):
     def detectar(self, correo):
         return bz.tipo_de(str(correo), self._mx)
 
+    def destino_restauracion(self, datos):
+        """A qué servidor iría lo que se recupera, para decirlo antes de hacerlo."""
+        correo = str(datos.get("correo", "")).strip().lower()
+        escrito = str(datos.get("servidor", "")).strip()
+        guardado = self._cuenta_de(correo, escrito, str(datos.get("carpeta", "")))
+        return {"servidor": escrito or (guardado["servidor"] if guardado else "")}
+
     def estado_trabajo(self, n=None):
         """El trabajo en marcha; con «n», ese aunque ya haya empezado el siguiente."""
         with self._cerrojo:
@@ -594,13 +611,18 @@ class Api(extras_api.Extras):
                     "campo": "correo"}
         iguales = [b for b in bz.cargar() if b["correo"] == correo]
         escrito = str(datos.get("servidor", "")).strip()
+        # ya se copia lo antiguo y el correo de hoy está en Google: se sabe cuál es
+        if (iguales and not escrito and bz.tipo_de(correo, self._mx) == "google"
+                and not any(b["servidor"].lower() in bz.IMAP_DE_GOOGLE for b in iguales)):
+            escrito = "imap.gmail.com"
+            datos = {**datos, "servidor": escrito}
         if iguales and not escrito:
             return {"error": "Ese buzón ya está en la lista. Si es la misma dirección en otro "
                              "servidor, escribe el servidor.",
                     "avanzado": True, "campo": "servidor"}
         if any(bz.misma_cuenta(b, correo, escrito) for b in iguales):
             return {"error": "Ese buzón ya está en la lista.", "campo": "correo"}
-        tipo = bz.tipo_de(correo, self._mx)
+        tipo = bz.tipo_de_cuenta(correo, escrito, self._mx)
         servidor = str(datos.get("servidor", "")).strip()
         if tipo == "microsoft" and not servidor:
             return {"error": "Las cuentas de Microsoft (Outlook, Hotmail, Microsoft 365) "
@@ -766,6 +788,7 @@ class Api(extras_api.Extras):
         try:  # una copia programada en marcha volvería a guardar la contraseña
             with bz.bloqueo(ident):
                 self._programar(ident, "no", "")
+                bz.anotar_dueno(buzon)  # la copia se queda: que no la herede otro servidor
                 self._olvidar_clave(buzon)
                 self._claves.pop(ident, None)
                 bz.eliminar(ident)
@@ -957,6 +980,9 @@ class Api(extras_api.Extras):
             return {"error": OCUPADO}
         if not buzon["recordar"]:
             self._claves[ident] = clave
+        if (buzon.get("ultima") or {}).get("falta_copia"):  # ya avisado y vuelve a pedirla
+            bz.actualizar(ident, ultima_correcta="")
+
         def funcion(progreso, parar):
             if not bz.buscar(ident):  # quitado mientras esperaba turno
                 return {"estado": "cancelada", "correos": 0, "problemas": []}
@@ -973,8 +999,9 @@ class Api(extras_api.Extras):
     def _copia_final(self, ident, clave, progreso, parar):
         return hacer_copia(ident, clave, self._conexion, progreso, parar, self._pedir)
 
-    def _sesion_en(self, buzon, servidor, clave):
-        return abrir_sesion({**buzon, "servidor": servidor, "puerto": 993}, clave, self._conexion)
+    def _sesion_en(self, buzon, servidor, clave, puerto=993, usuario=""):
+        return abrir_sesion({**buzon, "servidor": servidor, "puerto": puerto,
+                             "usuario": usuario or buzon["usuario"]}, clave, self._conexion)
 
     def copiar_todos(self, solo=None):
         """Un buzón detrás de otro; los que no tienen contraseña se dicen al final."""
@@ -1027,6 +1054,13 @@ class Api(extras_api.Extras):
             return {"error": "Escribe una cuenta por línea: correo, un espacio y su contraseña."}
         comunes = {"repetir": datos.get("repetir"), "hora": datos.get("hora"),
                    "destino": datos.get("destino", ""), "recordar": True}
+        # servidor y puerto a mano, para las cuentas nuevas; las que ya están conservan los suyos
+        servidor = str(datos.get("servidor", "")).strip()
+        puerto = str(datos.get("puerto") or bz.PUERTO).strip()
+        if servidor and not bz.SERVIDOR.match(servidor):
+            return {"error": "El servidor es solo el nombre, como mail.tuempresa.com."}
+        if not puerto.isdigit() or not 0 < int(puerto) < 65536:
+            return {"error": "El puerto IMAP es un número. Lo normal es 993."}
 
         def funcion(progreso, parar):
             con, fallidos = [], []
@@ -1035,6 +1069,8 @@ class Api(extras_api.Extras):
                     break
                 progreso({"correo": f"{correo} ({n} de {len(cuentas)})", "hechos": 0, "total": 0})
                 iguales = [b for b in bz.cargar() if b["correo"] == correo]
+                if servidor:  # la misma dirección en otro servidor es otra cuenta
+                    iguales = [b for b in iguales if bz.misma_cuenta(b, correo, servidor)]
                 ya = iguales[0] if iguales else None
                 try:
                     if len(iguales) > 1:
@@ -1048,7 +1084,8 @@ class Api(extras_api.Extras):
                         r = self.ajustes(ya["id"], cambios)
                         r = r if "error" in r else {"id": ya["id"]}
                     else:
-                        r = self._alta({**comunes, "correo": correo, "clave": clave})
+                        r = self._alta({**comunes, "correo": correo, "clave": clave,
+                                       "servidor": servidor, "puerto": puerto})
                 except Exception:
                     log.exception("alta de varias")
                     r = {"error": "No se ha podido añadir."}
@@ -1089,6 +1126,7 @@ class Api(extras_api.Extras):
             preparado = self.restaurar({"carpeta": str(copia), "correo": correo,
                                         "clave": cuentas.get(correo, ""),
                                         "servidor": datos.get("servidor", ""),
+                                        "puerto": datos.get("puerto"),
                                         "que": datos.get("que")}, preparar=True)
             if callable(preparado):
                 trabajos.append((correo, preparado))
@@ -1214,7 +1252,9 @@ class Api(extras_api.Extras):
         guardado = self._cuenta_de(correo, escrito, origen)
         if not guardado and not escrito and sum(b["correo"] == correo for b in bz.cargar()) > 1:
             return {"error": "Hay dos cuentas con esa dirección: escribe el servidor de destino."}
-        tipo = guardado["tipo"] if guardado else bz.tipo_de(correo, self._mx)
+        # lo anotado de la cuenta guardada solo vale para su propio servidor
+        suyo = guardado and escrito.lower() in ("", guardado["servidor"].lower())
+        tipo = guardado["tipo"] if suyo else bz.tipo_de_cuenta(correo, escrito, self._mx)
         clave = str(datos.get("clave", ""))
         if tipo == "google":
             clave = clave.replace(" ", "")
@@ -1226,8 +1266,13 @@ class Api(extras_api.Extras):
             return {"error": "Escribe la contraseña del buzón de destino.", "campo": "clave"}
         if servidor and not bz.SERVIDOR.match(servidor):
             return {"error": "El servidor es solo el nombre, como mail.tuempresa.com."}
-        puerto = guardado["puerto"] if guardado else bz.PUERTO
-        usuario = guardado["usuario"] if guardado else correo
+        puerto = guardado["puerto"] if suyo else bz.PUERTO
+        if datos.get("puerto") and servidor:  # puesto a mano junto al servidor nuevo
+            puerto = str(datos["puerto"]).strip()
+            if not puerto.isdigit() or not 0 < int(puerto) < 65536:
+                return {"error": "El puerto IMAP es un número. Lo normal es 993."}
+            puerto = int(puerto)
+        usuario = str(datos.get("usuario", "")).strip() or (guardado["usuario"] if guardado else correo)
         if guardado and not servidor:
             servidores = [guardado["servidor"]]
         else:
@@ -1559,6 +1604,10 @@ class Api(extras_api.Extras):
         nombre = extras.nombre_seguro(hallado[0])
         if Path(nombre).suffix.lower().lstrip(".") not in SE_PUEDEN_ABRIR:
             return {"error": "Este tipo de archivo puede ejecutar cosas: guárdalo y ábrelo solo si te fías."}
+        for vieja in Path(tempfile.gettempdir()).glob("tmb-adjunto-*"):  # las de otros días
+            with contextlib.suppress(OSError):
+                if time.time() - vieja.stat().st_mtime > 86400:
+                    shutil.rmtree(vieja)
         try:
             ruta = Path(tempfile.mkdtemp(prefix="tmb-adjunto-")) / nombre
             ruta.write_bytes(hallado[1])
@@ -1601,6 +1650,32 @@ class Api(extras_api.Extras):
             return {"error": "Ahí no hay ninguna copia de correo. Elige la carpeta de un buzón, "
                              "la que lleva su dirección."}
         return {"copias": [{"carpeta": str(c), "correo": c.name} for c in halladas]}
+
+    # --- el visor en su propia ventana -----------------------------------------
+    def abrir_visor(self, datos):
+        """Otra ventana, con sitio para leer. Desde ella solo se puede consultar."""
+        carpeta, correo = str(datos.get("carpeta", "")), str(datos.get("correo", ""))
+        if not self._ventana:
+            return {"error": "No se puede abrir otra ventana."}
+        if not carpeta or not any(ruta_larga(carpeta).glob("*/carpeta.json")):
+            return {"error": "La carpeta no está. ¿Está conectado el disco?"}
+        self._cerrar_visor()
+        self._visor = self._crear_visor({"carpeta": carpeta, "correo": correo})
+        return {}
+
+    def _cerrar_visor(self):
+        visor, self._visor = getattr(self, "_visor", None), None
+        if visor:
+            with contextlib.suppress(Exception):  # ya la había cerrado
+                visor.destroy()
+
+    def _recuperar_en_principal(self, datos):
+        if not self._ventana:
+            return {}
+        self._ventana.show()
+        self._ventana.restore()
+        self._ventana.evaluate_js(f"restaurarDesdeVisor({json.dumps(dict(datos))})")
+        return {}
 
     def abrir_correo(self, datos):
         ruta = buscar.archivo(ruta_larga(str(datos.get("carpeta", ""))),

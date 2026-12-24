@@ -131,6 +131,33 @@ def solo_la_interfaz(ventana):
     ventana.native.webview.NavigationStarting += al_navegar
 
 
+def crear_visor(api, cual):
+    """La ventana suelta para leer una copia. Solo recibe lo que sirve para consultar."""
+    import webview
+    nueva = webview.create_window(
+        f"{TITULO} · {cual['correo']}", recurso("ui/index.html"),
+        width=1280, height=820, min_size=(420, 560), background_color="#F8F8F8")
+
+    def visor_datos():
+        return cual
+
+    def guardar_adjunto(datos):
+        destino = nueva.create_file_dialog(webview.FileDialog.FOLDER)
+        return api.guardar_adjunto(datos, destino[0]) if destino else {}
+
+    def exportar_mbox(datos):
+        destino = nueva.create_file_dialog(webview.FileDialog.FOLDER)
+        return api.exportar_mbox(datos, destino[0]) if destino else {}
+
+    def recuperar_en_principal(datos):
+        return api._recuperar_en_principal(datos)
+
+    nueva.expose(visor_datos, guardar_adjunto, exportar_mbox, recuperar_en_principal,
+                 api.inicio, api.buscar, api.ver, api.abrir_correo, api.abrir_adjunto, api.estado_exportar)
+    nueva.events.before_show += lambda: solo_la_interfaz(nueva)
+    return nueva
+
+
 def ventana(minimizada=False):
     if ya_abierta(traer=not minimizada):
         return 0
@@ -145,6 +172,7 @@ def ventana(minimizada=False):
             webbrowser.open("https://developer.microsoft.com/microsoft-edge/webview2/")
         return 1
     api = app_api.Api()
+    api._crear_visor = lambda cual: crear_visor(api, cual)
     threading.Thread(target=api._reprogramar, daemon=True).start()
     escondida = minimizada and bz.preferencias()["bandeja"]  # al encender, solo el icono
     api._ventana = webview.create_window(
@@ -198,6 +226,7 @@ def ventana(minimizada=False):
         return False
 
     api._ventana.events.closing += al_cerrar
+    api._ventana.events.closed += api._cerrar_visor  # sin la principal no se queda nada abierto
     webview.start(gui="edgechromium")
     return 0
 

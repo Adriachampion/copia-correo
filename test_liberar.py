@@ -46,6 +46,12 @@ class Liberar(base.Pruebas):
         self.assertEqual(5, self.liberar(self.filtro(todos=True))["borrados"])
         self.assertEqual([3], self.quedan())
 
+    def test_un_remitente_en_blanco_no_es_cualquiera(self):
+        self.assertRaises(ValueError, self.filtro, todos=True, remitente="   ")
+
+    def test_un_remitente_enorme_no_cuelga(self):
+        self.assertLessEqual(len(liberar.direccion("<" + "@" * 200_000)), 1000)
+
     def test_solo_leidos_y_carpetas_elegidas(self):
         f = self.filtro(solo_leidos=True, carpetas=[self.dirs["Entrada"]])
         self.assertEqual(1, self.liberar(f)["borrados"])

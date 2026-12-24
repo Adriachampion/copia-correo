@@ -6,6 +6,7 @@ from unittest import mock
 
 import app_api
 import buzones as bz
+import copia_correo as cc
 import test_app as base
 
 OTRO = "mail.hostinganterior.example"
@@ -46,6 +47,53 @@ class MismaDireccion(unittest.TestCase):
         r = self.api.alta(self.datos())
         self.assertIn("escribe el servidor", r["error"])
         self.assertEqual(r["campo"], "servidor")
+
+    def test_con_el_servidor_a_mano_no_manda_el_dominio(self):
+        self.api._mx = lambda dominio: "aspmx.l.google.com"
+        r = self.api.alta(self.datos(servidor=OTRO, clave="con espacios"))
+        self.assertEqual("otro", bz.buscar(r["id"])["tipo"])
+        self.assertEqual("google", bz.tipo_de_cuenta("ana@empresa.com", "", self.api._mx))
+
+    def test_varias_cuentas_con_otro_servidor_anaden_otra(self):
+        self.api.alta(self.datos())
+        self.api.alta_varias({"lista": "ana@empresa.com x", "servidor": OTRO, "destino": self.datos()["destino"]})
+        base.Aplicacion.esperar(self)
+        self.assertEqual(2, len(bz.cargar()))
+
+    def test_antes_de_recuperar_se_sabe_a_que_servidor_va(self):
+        primera, segunda = self.cuentas()
+        r = self.api.destino_restauracion({"carpeta": str(bz.carpeta_de(segunda)), "correo": "ana@empresa.com"})
+        self.assertEqual(segunda["servidor"], r["servidor"])
+
+    def test_cambiar_solo_el_usuario_no_vuelve_a_bajar_nada(self):
+        primera, _ = self.cuentas()
+        self.assertEqual({}, self.api.cambiar_servidor(primera["id"], primera["servidor"], "x", "", "otro-usuario"))
+        nueva = bz.buscar(primera["id"])
+        self.assertEqual("otro-usuario", nueva["usuario"])
+        self.assertEqual("x", self.claves[(primera["servidor"], "otro-usuario")])
+
+    def test_la_copia_de_una_cuenta_quitada_no_la_hereda_otro_servidor(self):
+        r = self.api.alta(self.datos())
+        self.api.copiar(r["id"])
+        base.Aplicacion.esperar(self)
+        self.api.quitar(r["id"])
+        otra = self.api.alta(self.datos(servidor=OTRO))
+        self.assertEqual(f"ana@empresa.com ({OTRO})", bz.carpeta_de(bz.buscar(otra["id"])).name)
+
+    def test_si_falta_la_copia_no_se_vuelve_a_bajar_sin_avisar(self):
+        ident = self.api.alta(self.datos())["id"]
+        self.api.copiar(ident)
+        base.Aplicacion.esperar(self)
+        (bz.carpeta_de(bz.buscar(ident)) / "resumen.json").unlink()
+        self.api.copiar(ident)
+        self.assertTrue(base.Aplicacion.esperar(self)["falta_copia"])
+        self.api.copiar(ident)  # la segunda vez se entiende que es a propósito
+        self.assertEqual("bien", base.Aplicacion.esperar(self)["estado"])
+
+    def test_sin_marca_de_enviados_se_reconoce_por_el_nombre(self):
+        datos = {"nombre_imap": "INBOX.Sent", "delimitador": "."}
+        usos = {"[Gmail]/Enviados": "\\sent"}
+        self.assertEqual("[Gmail]/Enviados", cc.carpeta_destino(datos, list(usos), usos, "/"))
 
     def test_restaurar_no_adivina_entre_dos_cuentas(self):
         self.cuentas()

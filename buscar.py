@@ -21,8 +21,11 @@ _CABECERAS = {}  # (carpeta, clave) -> (sha256, datos); solo mientras la app est
 
 
 def _plano(texto):
+    if texto.isascii():  # casi todo: no hay acentos que quitar
+        return texto.lower()
     sin = unicodedata.normalize("NFKD", texto.casefold())
-    return "".join(c for c in sin if not unicodedata.combining(c))
+    # se miran los caracteres distintos, no uno a uno todo el texto
+    return sin.translate({ord(c): None for c in set(sin) if unicodedata.combining(c)})
 
 
 _OCULTO = ("style", "script", "head", "title")
@@ -76,7 +79,9 @@ def _o_nada(ruta):
 
 
 def _con_texto(datos):
-    return {**datos, "_texto": _plano(" ".join(str(v) for v in datos.values()))}
+    # una copia traída de fuera puede venir con la ficha a medias
+    datos = {c: str(datos.get(c) or "") for c in ("de", "para", "copia", "asunto")}
+    return {**datos, "_texto": _plano(" ".join(datos.values()))}
 
 
 def _de_la_carpeta(carpeta, mirar, hilos):
@@ -143,14 +148,89 @@ def _texto_de(crudo):
     return texto, [p.get_filename() or "sin nombre" for p in m.iter_attachments()]
 
 
-def _esta_dentro(ruta, cabecera, palabras):
+def _esta_dentro(ruta, huella, cabecera, palabras):
     """Las que no salen en remitente o asunto, ¿están en el texto?"""
-    try:
-        texto, adjuntos = _texto_de(ruta.read_bytes())
-    except Exception:  # un correo roto no para la búsqueda
-        return False
-    todo = cabecera + " " + _plano(" ".join([texto[:MAX_HTML], *adjuntos]))
+    dentro = _TEXTOS.get((str(ruta), huella))
+    if dentro is None:
+        try:
+            texto, adjuntos = _texto_de(ruta.read_bytes())
+        except Exception:  # un correo roto no para la búsqueda
+            return False
+        dentro = _plano(" ".join([texto[:MAX_HTML], *adjuntos]))
+        if _LETRAS[0] < MAX_LETRAS:  # con un tope, para no comerse la memoria
+            _TEXTOS[(str(ruta), huella)] = dentro
+            _LETRAS[0] += len(dentro)
+    todo = cabecera + " " + dentro
     return all(p in todo for p in palabras)
+
+
+_A_LA_BASURA = re.compile(r"(?i)(^|[./])(trash|papelera|deleted( items| messages)?|elementos eliminados|junk|spam)$")
+
+
+_LEIDAS = {}   # carpeta -> (firma, lo leído): no se relee lo que no ha cambiado
+_TEXTOS = {}   # (carpeta, clave, sha256) -> texto llano, para buscar dentro
+_LETRAS = [0]  # lo que ocupa _TEXTOS
+MAX_LETRAS = 150_000_000
+
+
+def _firma(carpeta):
+    """Cambia si se ha copiado, borrado o movido algo en esa carpeta."""
+    salida = []
+    for ruta in (carpeta, carpeta / "indice.jsonl", carpeta / "presentes.json", carpeta / "carpeta.json"):
+        try:
+            estado = ruta.stat()
+            salida.append((estado.st_mtime_ns, estado.st_size))
+        except OSError:
+            salida.append(None)
+    return tuple(salida)
+
+
+def _leer_una(meta):
+    firma = _firma(meta.parent)
+    guardado = _LEIDAS.get(str(meta.parent))
+    if guardado and guardado[0] == firma:
+        return guardado[1]
+    indice = cc.leer_indice(meta.parent)
+    try:
+        presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        presentes = None
+    siguen = {f.get("sha256") for k, f in indice.items() if k in (presentes or ())} - {None}
+    try:
+        datos = json.loads(meta.read_text(encoding="utf-8"))
+        basura = (datos.get("uso") in ("\\trash", "\\junk")
+                  or bool(_A_LA_BASURA.search(cc.utf7_imap(str(datos.get("nombre_imap", ""))))))
+    except (OSError, ValueError, AttributeError):
+        basura = False
+    try:  # de una vez: preguntar archivo por archivo es muy lento en un NAS
+        estan = set(os.listdir(meta.parent))
+    except OSError:
+        estan = set()
+    for ficha in indice.values():
+        ficha["_cuando"] = _cuando(ficha)
+    leida = (indice, presentes, siguen, basura, estan)
+    _LEIDAS[str(meta.parent)] = (firma, leida)
+    return leida
+
+
+def _leer_carpetas(origen):
+    """[(meta, índice, [(clave, ficha, borrado)], archivos)] de lo que se enseña.
+
+    «Borrado» es lo que en la última copia ya no estaba en el buzón. Lo movido a otra
+    carpeta no lo está: sale solo donde está ahora. La papelera y el spam no cuentan."""
+    leidas = [(meta, _leer_una(meta)) for meta in sorted(origen.glob("*/carpeta.json"))]
+    siguen_en_el_buzon = set()
+    for _, (_, _, siguen, basura, _) in leidas:
+        if not basura:
+            siguen_en_el_buzon |= siguen
+    salida = []
+    for meta, (indice, presentes, siguen, _, estan) in leidas:
+        fuera = siguen | siguen_en_el_buzon
+        salida.append((meta, indice,
+                       [(k, f, presentes is not None and k not in presentes) for k, f in indice.items()
+                        if presentes is None or k in presentes or f.get("sha256") not in fuera],
+                       estan))
+    return salida
 
 
 def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=False,
@@ -163,35 +243,32 @@ def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=Fals
 
 def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
     palabras = _plano(texto).split()
-    hallados, carpetas = [], []
-    for meta in sorted(origen.glob("*/carpeta.json")):
+    hallados, carpetas, borrados_vistos = [], [], set()
+    for meta, indice, mirar, estan in _leer_carpetas(origen):
         directorio, nombre = meta.parent.name, nombre_de_carpeta(meta)
-        indice = cc.leer_indice(meta.parent)
-        carpetas.append({"id": directorio, "nombre": nombre, "n": len(indice)})
+        carpetas.append({"id": directorio, "nombre": nombre, "n": len(mirar)})
         if carpeta and carpeta != directorio:
             continue
-        try:
-            presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
-            presentes = None
-        siguen = {f.get("sha256") for k, f in indice.items() if k in (presentes or ())} - {None}
-        mirar = [(clave, ficha, presentes is not None and clave not in presentes)
-                 for clave, ficha in indice.items()
-                 if presentes is None or clave in presentes or ficha.get("sha256") not in siguen]
+        if not carpeta:  # borrado de su carpeta y luego de la papelera: una sola vez
+            unicos = []
+            for clave, ficha, borrado in mirar:
+                huella = ficha.get("sha256")
+                if borrado and huella:
+                    if huella in borrados_vistos:
+                        continue
+                    borrados_vistos.add(huella)
+                unicos.append((clave, ficha, borrado))
+            mirar = unicos
         if borrados:
             mirar = [m for m in mirar if m[2]]
         if not vigente():
             break
         cabeceras = _de_la_carpeta(meta.parent, mirar, hilos)
-        try:  # de una vez: preguntar archivo por archivo es muy lento en un NAS
-            estan = set(os.listdir(meta.parent))
-        except OSError:
-            estan = set()
         faltan = []
         for (clave, ficha, borrado), datos in zip(mirar, cabeceras):
             if not datos or f"{clave}.eml" not in estan:
                 continue
-            hallado = (_cuando(ficha), directorio, nombre, clave, borrado, datos)
+            hallado = (ficha["_cuando"], directorio, nombre, clave, borrado, datos, ficha.get("sha256"))
             if all(p in datos["_texto"] for p in palabras):
                 hallados.append(hallado)
             elif dentro:
@@ -200,7 +277,7 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
             if not vigente():
                 break
             tramo = faltan[i:i + 64]
-            hay = hilos.map(lambda h: _esta_dentro(meta.parent / f"{h[3]}.eml", h[5]["_texto"], palabras),
+            hay = hilos.map(lambda h: _esta_dentro(meta.parent / f"{h[3]}.eml", h[6], h[5]["_texto"], palabras),
                             tramo)
             hallados += [h for h, si in zip(tramo, hay) if si]
     hallados.sort(key=lambda h: h[0], reverse=True)
@@ -208,7 +285,7 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
         {"dir": directorio, "carpeta": nombre, "clave": clave, "borrado": borrado,
          "fecha": datetime.fromtimestamp(momento).isoformat(timespec="minutes") if momento > 0 else "",
          "de": datos["de"], "asunto": datos["asunto"]}
-        for momento, directorio, nombre, clave, borrado, datos in hallados[:limite]]}
+        for momento, directorio, nombre, clave, borrado, datos, _ in hallados[:limite]]}
 
 
 def archivo(origen, carpeta, clave):
@@ -236,8 +313,10 @@ def _como_imagen(datos):
 
 def _contenido(parte):
     """(nombre, bytes) de un adjunto; un correo adjunto sale como .eml."""
-    if parte.get_content_maintype() == "message":
+    if parte.get_content_type() == "message/rfc822":
         return parte.get_filename() or "correo.eml", parte.get_content().as_bytes()
+    if parte.get_content_maintype() == "message":  # los avisos de los rebotes
+        return parte.get_filename() or "aviso.txt", parte.as_bytes()
     return parte.get_filename() or "sin nombre", parte.get_payload(decode=True) or b""
 
 
@@ -321,21 +400,14 @@ def _libre(destino, nombre):
 def exportar_mbox(origen, destino, carpeta="", progreso=lambda hechos, total: None):
     """Da (archivos, correos, fallos). Sale lo mismo que se ve al buscar."""
     tareas = []
-    for meta in sorted(origen.glob("*/carpeta.json")):
+    for meta, _, mirar, _ in _leer_carpetas(origen):
         if carpeta and meta.parent.name != carpeta:
             continue
-        indice = cc.leer_indice(meta.parent)
-        try:
-            presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
-            presentes = None
         try:
             marcas = dict(json.loads((meta.parent / "marcas.json").read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             marcas = {}
-        siguen = {f.get("sha256") for k, f in indice.items() if k in (presentes or ())} - {None}
-        correos = [(k, str(marcas.get(k, f.get("flags", ""))), _cuando(f)) for k, f in indice.items()
-                   if presentes is None or k in presentes or f.get("sha256") not in siguen]
+        correos = [(k, str(marcas.get(k, f.get("flags", ""))), f["_cuando"]) for k, f, _ in mirar]
         if correos:
             correos.sort(key=lambda c: c[2])
             tareas.append((meta.parent, nombre_de_carpeta(meta), correos))

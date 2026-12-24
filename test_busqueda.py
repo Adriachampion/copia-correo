@@ -3,6 +3,8 @@ import json
 import mailbox
 import shutil
 import tempfile
+import email
+import email.policy
 import unittest
 from email.message import EmailMessage
 from pathlib import Path
@@ -140,6 +142,34 @@ class Copia(test_app.Aplicacion):
         crudo = (destino / "Entrada.mbox").read_bytes()
         self.assertIn(b"\n>From aqui\n>>From alli\n", crudo)
         self.assertEqual([], self.api.estado_exportar())
+
+    def test_una_ficha_a_medias_y_un_rebote_no_rompen_nada(self):
+        self.assertEqual({"de": "", "para": "", "copia": "", "asunto": "", "_texto": ""},
+                         {**buscar._con_texto({}), "_texto": buscar._con_texto({})["_texto"].strip()})
+        rebote = (b"From: a@b.c\r\nSubject: rebote\r\nMIME-Version: 1.0\r\n"
+                  b"Content-Type: multipart/report; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n"
+                  b"<b>No llega</b>\r\n--x\r\nContent-Type: message/delivery-status\r\n\r\n"
+                  b"Status: 5.1.1\r\n\r\n--x--\r\n")
+        parte = list(email.message_from_bytes(rebote, policy=email.policy.default).iter_attachments())
+        self.assertIn(b"5.1.1", buscar._contenido(parte[-1])[1])
+
+    def test_lo_movido_no_cuenta_como_borrado(self):
+        self.servidor.carpetas["INBOX.Clientes"] = []
+        self.servidor.carpetas["INBOX.Trash"] = []
+        ident = self.copiado(correo(1), correo(2), correo(3))
+        datos = {"carpeta": str(self.carpeta(ident))}
+        entrada = self.servidor.carpetas["INBOX"]
+        # desde el webmail: el 1 se archiva en una carpeta y el 2 va a la papelera
+        self.servidor.carpetas["INBOX.Clientes"].append(entrada[0])
+        self.servidor.carpetas["INBOX.Trash"].append(entrada[1])
+        entrada[0] = entrada[1] = None  # los UID de los demás no cambian
+        self.copiar(ident)
+        borrados = self.api.buscar({**datos, "borrados": True})["correos"]
+        self.assertEqual(["m2"], [c["asunto"] for c in borrados])
+        self.assertEqual(1, self.api.buscar({**datos, "texto": "m1"})["total"])
+        self.servidor.carpetas["INBOX.Trash"].clear()  # y al vaciar la papelera sigue saliendo una vez
+        self.copiar(ident)
+        self.assertEqual(1, self.api.buscar({**datos, "borrados": True})["total"])
 
     def test_ver_un_correo_solo_da_texto(self):
         ident = self.copiado(HTML)

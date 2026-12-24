@@ -1,4 +1,5 @@
 """Buzones guardados (sin contraseñas), detección de servidor y bloqueo por buzón."""
+import contextlib
 import json
 import msvcrt
 import os
@@ -69,7 +70,11 @@ def cargar():
     ruta = carpeta_datos() / "buzones.json"
     for intento in range(20):
         try:
-            return json.loads(ruta.read_text(encoding="utf-8"))
+            lista = json.loads(ruta.read_text(encoding="utf-8"))
+            for b in lista:  # antes mandaba el dominio aunque el servidor no fuera de Google
+                if b.get("tipo") == "google" and str(b.get("servidor", "")).lower() not in IMAP_DE_GOOGLE:
+                    b["tipo"] = "otro"
+            return lista
         except FileNotFoundError:
             return []
         except ValueError:
@@ -136,10 +141,51 @@ def anadir(buzon):
         if any(misma_cuenta(b, buzon["correo"], buzon["servidor"]) for b in actuales):
             return False
         ocupadas = {os.path.normcase(str(carpeta_de(b))) for b in actuales}
-        if os.path.normcase(str(carpeta_de(buzon))) in ocupadas:  # nunca dos en la misma carpeta
+        # ni la de una cuenta que se quitó y cuya copia sigue ahí, de otro servidor
+        antes = de_quien_es(carpeta_de(buzon))
+        if (os.path.normcase(str(carpeta_de(buzon))) in ocupadas  # nunca dos en la misma carpeta
+                or antes and antes != buzon["servidor"].lower()):
             buzon["carpeta"] = f"{buzon['correo']} ({buzon['servidor']})"
         guardar(actuales + [buzon])
         return True
+
+
+def de_quien_es(carpeta):
+    """El servidor cuyo correo guarda esa carpeta, si está anotado y hay correo."""
+    try:
+        if not any(carpeta.glob("*/carpeta.json")):
+            return ""
+        return json.loads((carpeta / "cuenta.json").read_text(encoding="utf-8"))["servidor"].lower()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+
+
+def anotar_dueno(buzon):
+    carpeta = carpeta_de(buzon)
+    try:
+        if carpeta.is_dir():
+            cc.escribir_json(carpeta / "cuenta.json", {"correo": buzon["correo"], "servidor": buzon["servidor"]})
+    except (OSError, cc.ErrorDisco):
+        pass  # es solo un aviso para el futuro
+
+
+@contextmanager
+def bloqueo_de_carpeta(carpeta):
+    """Dos ordenadores sobre la misma carpeta de red no se ven con «bloqueo»."""
+    ruta = carpeta / ".en-uso"
+    with open(ruta, "a+b") as archivo:
+        archivo.seek(0)
+        try:
+            msvcrt.locking(archivo.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise Ocupado("Otro ordenador está usando ahora mismo esta copia.") from None
+        try:
+            yield
+        finally:
+            archivo.seek(0)
+            msvcrt.locking(archivo.fileno(), msvcrt.LK_UNLCK, 1)
+    with contextlib.suppress(OSError):
+        ruta.unlink()
 
 
 def eliminar(ident):
@@ -147,7 +193,7 @@ def eliminar(ident):
         guardar([b for b in cargar() if b["id"] != ident])
 
 
-PREFERENCIAS = {"menu": "iconos", "tema": "sistema", "destino": "", "arranque": False, "ocultos": [],
+PREFERENCIAS = {"menu": "completo", "tema": "sistema", "destino": "", "arranque": False, "ocultos": [],
                 "secciones": [], "secciones_solas": [], "plegadas": [], "colores": {}, "segunda": "", "limite": 0, "aviso_gb": 0,
                 "avisar_version": True, "importados": [],
                 "franja_desde": "", "franja_hasta": "", "bandeja": False, "migracion": {}}
@@ -228,6 +274,21 @@ def tipo_de(correo, mx=consultar_mx):
     if "mail.protection.outlook.com" in registros:
         return "microsoft"
     return "otro"
+
+
+IMAP_DE_GOOGLE = ("imap.gmail.com", "imap.googlemail.com")
+IMAP_DE_MICROSOFT = ("outlook.office365.com", "imap-mail.outlook.com")
+
+
+def tipo_de_cuenta(correo, servidor="", mx=consultar_mx):
+    """Si el servidor está escrito a mano, manda él y no el dominio: el mismo correo
+    puede estar hoy en Google y conservar lo antiguo en otro sitio."""
+    servidor = servidor.strip().lower()
+    if not servidor:
+        return tipo_de(correo, mx)
+    if servidor in IMAP_DE_GOOGLE:
+        return "google"
+    return "microsoft" if servidor in IMAP_DE_MICROSOFT else "otro"
 
 
 def direccion(nombre):
