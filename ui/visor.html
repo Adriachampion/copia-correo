@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Thebits Mail Backup · Visor</title>
+  <link rel="stylesheet" href="marca.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="modo-visor">
+  <div class="app">
+    <aside class="lateral">
+      <div class="marca">
+        <img src="logo.svg" alt="" width="28" height="28">
+        <div><strong>Archivo de correo</strong><small class="quieta">Modo Visor · Solo lectura</small></div>
+      </div>
+      <div class="fila">
+        <button class="btn naranja ancho" id="btn-anadir">+ Añadir carpeta del NAS</button>
+      </div>
+      <div class="lista-nav" id="carpetas-nav"></div>
+    </aside>
+    <main class="principal">
+      <header class="cabecera">
+        <h1>Consulta de archivo</h1>
+        <button class="btn claro" id="btn-refrescar">Actualizar estado</button>
+      </header>
+      <section class="tarjeta" id="panel-estado">
+        <h2>Estado de buzones</h2>
+        <div id="buzones-lista" class="quieta">Añade una carpeta compartida del NAS para ver los buzones disponibles.</div>
+      </section>
+      <section class="tarjeta" id="panel-busqueda">
+        <form id="form-buscar" class="fila">
+          <input type="search" id="q-texto" placeholder="Buscar remitente, asunto o palabras...">
+          <select id="q-buzon"><option value="">Todos los buzones</option></select>
+          <select id="q-anio"><option value="0">Cualquier año</option></select>
+          <label class="check"><input type="checkbox" id="q-dentro"> Dentro del texto</label>
+          <label class="check"><input type="checkbox" id="q-adjuntos"> Con adjuntos</label>
+          <label class="check"><input type="checkbox" id="q-borrados"> Solo borrados</label>
+          <button class="btn naranja" type="submit">Buscar</button>
+        </form>
+        <p class="quieta" id="q-resumen"></p>
+        <div id="resultados"></div>
+      </section>
+      <section class="tarjeta" id="panel-lectura" hidden>
+        <h3 id="lec-asunto"></h3>
+        <p class="quieta" id="lec-meta"></p>
+        <div id="lec-adjuntos"></div>
+        <pre id="lec-cuerpo" style="white-space: pre-wrap; font-family: inherit;"></pre>
+      </section>
+    </main>
+  </div>
+  <script src="visor.js"></script>
+</body>
+</html>
