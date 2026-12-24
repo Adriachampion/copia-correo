@@ -207,13 +207,85 @@ def _quedan(buzon, uids):
     return ahora & set(uids)
 
 
-def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas, parar=None):
+def _modseqs(buzon, uids):
+    """uid -> MODSEQ actual cuando el servidor anuncia CONDSTORE."""
+    salida = {}
+    for i in range(0, len(uids), 500):
+        tramo = ",".join(map(str, uids[i:i + 500]))
+        estado, datos = buzon.m.uid("FETCH", tramo, "(UID MODSEQ)")
+        if estado != "OK":
+            raise RuntimeError("no se pueden leer las versiones de los correos")
+        for linea in datos:
+            if isinstance(linea, tuple):
+                linea = linea[0]
+            if not linea:
+                continue
+            uid = re.search(rb"UID (\d+)", linea)
+            mod = re.search(rb"MODSEQ \((\d+)\)", linea)
+            if uid and mod:
+                salida[int(uid[1])] = int(mod[1])
+    return salida
+
+
+def _expandir_uids(texto):
+    """'1,3:5' -> {1, 3, 4, 5}."""
+    salida = set()
+    for parte in texto.decode("ascii", errors="ignore").split(","):
+        parte = parte.strip()
+        if not parte:
+            continue
+        if ":" in parte:
+            try:
+                a, b = (int(x) for x in parte.split(":", 1))
+                salida.update(range(min(a, b), max(a, b) + 1))
+            except ValueError:
+                continue
+        elif parte.isdigit():
+            salida.add(int(parte))
+    return salida
+
+
+def _modificados(datos):
+    """UIDs devueltos en [MODIFIED ...] por UID STORE (UNCHANGEDSINCE ...)."""
+    salida = set()
+    for linea in datos or ():
+        if isinstance(linea, tuple):
+            linea = linea[0]
+        if not isinstance(linea, (bytes, bytearray)):
+            continue
+        m = re.search(rb"\[MODIFIED\s+([0-9,:]+)\]", linea, re.I)
+        if m:
+            salida |= _expandir_uids(m[1])
+    return salida
+
+
+def _store_condicional(buzon, tramo, mods):
+    """Marca para borrar con UNCHANGEDSINCE por UID. Devuelve (marcados, modificados)."""
+    marcados, modificados = [], []
+    for uid, clave, ficha in tramo:
+        if uid not in mods:
+            modificados.append((uid, clave, ficha))
+            continue
+        estado, datos = buzon.m.uid(
+            "STORE", str(uid), f"(UNCHANGEDSINCE {mods[uid]})", "+FLAGS.SILENT", r"(\Deleted)")
+        if estado != "OK":
+            raise RuntimeError("el servidor no deja marcar los correos")
+        if uid in _modificados(datos):
+            modificados.append((uid, clave, ficha))
+        else:
+            marcados.append((uid, clave, ficha))
+    return marcados, modificados
+
+
+def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas, parar=None,
+             con_condstore=False, mods=None):
     """(uid, clave, ficha) de lo que se puede borrar, y cuántos se dejan por dudas."""
     indice = cc.leer_indice(carpeta)
     with (carpeta / "indice.jsonl").open("rb+") as archivo:
         os.fsync(archivo.fileno())
     uids = [u for u in presentes if f"{validez}-{u}" in claves]
     fichas = buzon.fichas(uids) if uids else {}
+    leidos_mod = _modseqs(buzon, uids) if (con_condstore and uids) else {}
     # el remitente sale de la copia; más abajo se comprueba que es el mismo correo
     de = remitentes(carpeta, indice, [f"{validez}-{u}" for u in uids]) if f["remitente"] else {}
     candidatos = []
@@ -256,6 +328,8 @@ def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas, parar=None):
             sano = direccion(str(mio.get("de", ""))) == f["remitente"]
         if sano:
             seguros.append((uid, clave, ficha))
+            if mods is not None and uid in leidos_mod:
+                mods[uid] = leidos_mod[uid]
         else:
             dudosos += 1
     return seguros, dudosos
@@ -364,6 +438,7 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
     """claves: lo que devolvió elegidos(). vistas: {(dir, clave): sha256} de lo que
     el usuario vio contado. Devuelve el balance."""
     comprobar_servidor(buzon)
+    con_condstore = b"CONDSTORE" in capacidades(buzon)
     buzon.carpetas()
     lote = datetime.now().strftime("%Y%m%d%H%M%S%f")
     balance = {"lote": lote, "borrados": 0, "bytes": 0, "dudosos": 0, "problemas": [],
@@ -389,8 +464,10 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
                 raise RuntimeError("el servidor no identifica sus correos: no se borra nada")
             _repasar(buzon, carpeta, imap, validez, presentes)
             validez, presentes = buzon.examinar(imap)
+            mods = {}
             seguros, dudosos = _seguros(buzon, carpeta, claves[directorio], f, validez,
-                                        presentes, vistas, parar)
+                                        presentes, vistas, parar,
+                                        con_condstore=con_condstore, mods=mods)
             if parar and parar():
                 balance["parado"] = True
                 break
@@ -407,13 +484,28 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
                     balance["parado"] = True
                     break
                 tramo = seguros[i:i + LOTE]
-                uids = [u for u, _, _ in tramo]
-                conjunto = ",".join(map(str, uids))
-                _anotar(carpeta, [c for _, c, _ in tramo], lote, "pendiente")
-                pedido = tramo  # desde aquí, hasta comprobarlo, no se sabe cómo ha quedado
-                estado, _ = buzon.m.uid("STORE", conjunto, "+FLAGS.SILENT", r"(\Deleted)")
-                if estado != "OK":
-                    raise RuntimeError("el servidor no deja marcar los correos")
+                if con_condstore and mods:
+                    _anotar(carpeta, [c for _, c, _ in tramo], lote, "pendiente")
+                    pedido = tramo
+                    tramo_ok, modificados = _store_condicional(buzon, tramo, mods)
+                    if modificados:
+                        balance["dudosos"] += len(modificados)
+                        _anotar(carpeta, [c for _, c, _ in modificados], lote, "sigue")
+                    if not tramo_ok:
+                        pedido = None
+                        continue
+                    tramo = tramo_ok
+                    pedido = tramo
+                    uids = [u for u, _, _ in tramo]
+                    conjunto = ",".join(map(str, uids))
+                else:
+                    uids = [u for u, _, _ in tramo]
+                    conjunto = ",".join(map(str, uids))
+                    _anotar(carpeta, [c for _, c, _ in tramo], lote, "pendiente")
+                    pedido = tramo  # desde aquí, hasta comprobarlo, no se sabe cómo ha quedado
+                    estado, _ = buzon.m.uid("STORE", conjunto, "+FLAGS.SILENT", r"(\Deleted)")
+                    if estado != "OK":
+                        raise RuntimeError("el servidor no deja marcar los correos")
                 estado, _ = buzon.m.uid("EXPUNGE", conjunto)
                 if estado != "OK":
                     raise RuntimeError("el servidor no deja borrar los correos")

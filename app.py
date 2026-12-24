@@ -231,10 +231,32 @@ def ventana(minimizada=False):
     return 0
 
 
+def ventana_visor():
+    """Ventana de solo lectura (Usuario): no pide credenciales ni programa tareas."""
+    import webview
+    import visor_api
+
+    if not hay_webview2():
+        avisar("Falta WebView2 de Microsoft para abrir el visor de correo.")
+        return 1
+    nucleo = ctypes.WinDLL("kernel32", use_last_error=True)
+    nucleo.CreateMutexW(None, False, "CopiaCorreo-visor")
+    api = visor_api.VisorApi()
+    api._ventana = webview.create_window(
+        f"{TITULO} · Visor", recurso("ui/visor.html"),
+        width=1120, height=760, min_size=(520, 480), background_color="#F8F8F8")
+    api._ventana.expose(*visor_api.publicos(api))
+    api._ventana.events.before_show += lambda: solo_la_interfaz(api._ventana)
+    webview.start(gui="edgechromium")
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["--desinstalar"]:
         return desinstalar("--credenciales" in argv)
     registro.activar(argv[0] if argv else "ventana")
+    if argv[:1] == ["--modo-visor"] or os.environ.get("COPIA_CORREO_MODO", "").lower() == "visor":
+        return ventana_visor()
     if argv[:1] == ["--copia"] and len(argv) == 2:
         return copia_programada(argv[1])
     if argv[:1] == ["--aviso"] and len(argv) == 2:

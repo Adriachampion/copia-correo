@@ -87,7 +87,36 @@ def datos_de_version(ruta):
         "VarFileInfo([VarStruct('Translation', [3082, 1200])])])", encoding="utf-8")
 
 
+def construir_visor():
+    """Genera el ejecutable portable de solo lectura (CopiaCorreoVisor)."""
+    destino = AQUI / "dist" / "CopiaCorreoVisor"
+    shutil.rmtree(destino, ignore_errors=True)
+    (AQUI / "build").mkdir(exist_ok=True)
+    icono(AQUI / "build" / "icono.ico")
+    datos_de_version(AQUI / "build" / "version.txt")
+    lanzador = AQUI / "build" / "visor_main.py"
+    lanzador.write_text(
+        "import os, sys\n"
+        "os.environ['COPIA_CORREO_MODO'] = 'visor'\n"
+        "import app\n"
+        "sys.exit(app.main(['--modo-visor']))\n",
+        encoding="utf-8",
+    )
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
+                    "--windowed", "--noupx", "--exclude-module", "tkinter", "--exclude-module", "setuptools",
+                    "--name", "CopiaCorreoVisor", "--icon", str(AQUI / "build" / "icono.ico"),
+                    "--version-file", str(AQUI / "build" / "version.txt"),
+                    "--add-data", f"{AQUI / 'ui'};ui",
+                    "--add-data", f"{AQUI / 'licencias'};licencias",
+                    "--specpath", str(AQUI / "build"),
+                    str(lanzador)], cwd=AQUI, check=True)
+    print(f"Visor listo en: {destino}")
+
+
 if __name__ == "__main__":
+    if "--visor" in sys.argv[1:]:
+        construir_visor()
+        sys.exit(0)
     makensis = next((AQUI / "herramientas" / "nsis").glob("*/makensis.exe"), None)
     if not makensis:
         sys.exit("Falta NSIS en herramientas/nsis/ (zip de nsis.sourceforge.io).")

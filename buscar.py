@@ -250,9 +250,23 @@ def _leer_carpetas(origen):
 
 
 def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=False,
-           vigente=lambda: True, adjuntos=False, anio=0):
+           vigente=lambda: True, adjuntos=False, anio=0, usar_indice=True):
     """Los correos cuyo remitente, destinatario o asunto (y, con «dentro», también el
     texto) tienen todas las palabras. «vigente» deja abandonar una búsqueda vieja."""
+    if usar_indice:
+        try:
+            import indice
+            ruta_db = indice.ruta_indice(origen)
+            if not ruta_db.exists():
+                import indice_nas
+                indice_nas.descargar_indice(origen, ruta_db=ruta_db)
+            return indice.consultar(
+                origen, texto=texto, carpeta=carpeta, borrados=borrados,
+                limite=limite, dentro=dentro, vigente=vigente,
+                adjuntos=adjuntos, anio=anio, ruta_db=ruta_db,
+            )
+        except Exception:
+            pass
     with ThreadPoolExecutor(16) as hilos:  # abrir es lo lento: el antivirus mira cada archivo
         return _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, adjuntos, anio)
 

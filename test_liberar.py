@@ -249,6 +249,59 @@ class Liberar(base.Pruebas):
             self.assertEqual([], historial.leer("abc"))
 
 
+    def test_condstore_parsea_modified_y_rangos(self):
+        self.assertEqual({1, 3, 4, 5}, liberar._modificados([b"[MODIFIED 1,3:5] OK"]))
+        self.assertEqual({7}, liberar._modificados([(b"OK [modified 7]", b"")]))
+        self.assertEqual(set(), liberar._modificados([b"OK sin modificados"]))
+
+    def test_condstore_no_expurga_uid_modificado_concurrentemente(self):
+        self.origen.condstore = True
+        buzon = self.buzon(self.origen)
+        claves = liberar.elegidos(self.destino, self.filtro(carpetas=[self.dirs["Entrada"]]))
+        llamadas_store = []
+        real_uid = buzon.m.uid
+
+        def fake_uid(comando, *args):
+            if comando == "FETCH" and len(args) >= 2 and "MODSEQ" in args[1]:
+                return "OK", [b"1 (UID 1 MODSEQ (10))", b"2 (UID 2 MODSEQ (20))"]
+            if comando == "STORE" and len(args) >= 2 and "UNCHANGEDSINCE" in args[1]:
+                llamadas_store.append((args[0], args[1]))
+                if args[0] == "2":
+                    # Simula que otro cliente cambió la marca de UID 2 justo antes del STORE
+                    return "OK", [b"[MODIFIED 2] STORE completed"]
+                return real_uid("STORE", args[0], args[2], args[3])
+            return real_uid(comando, *args)
+
+        with base.mock.patch.object(buzon.m, "uid", fake_uid):
+            balance = liberar.liberar(buzon, self.destino, claves,
+                                      self.filtro(carpetas=[self.dirs["Entrada"]]))
+
+        self.assertEqual([("1", "(UNCHANGEDSINCE 10)"), ("2", "(UNCHANGEDSINCE 20)")],
+                         llamadas_store)
+        self.assertEqual((1, 1, []), (balance["borrados"], balance["dudosos"], balance["problemas"]))
+        self.assertEqual([2, 3, 4, 5], self.quedan())
+
+    def test_condstore_sin_modificaciones_expurga_normalmente(self):
+        self.origen.condstore = True
+        buzon = self.buzon(self.origen)
+        claves = liberar.elegidos(self.destino, self.filtro(carpetas=[self.dirs["Entrada"]]))
+        real_uid = buzon.m.uid
+
+        def fake_uid(comando, *args):
+            if comando == "FETCH" and len(args) >= 2 and "MODSEQ" in args[1]:
+                return "OK", [b"1 (UID 1 MODSEQ (10))", b"2 (UID 2 MODSEQ (20))"]
+            if comando == "STORE" and len(args) >= 2 and "UNCHANGEDSINCE" in args[1]:
+                return real_uid("STORE", args[0], args[2], args[3])
+            return real_uid(comando, *args)
+
+        with base.mock.patch.object(buzon.m, "uid", fake_uid):
+            balance = liberar.liberar(buzon, self.destino, claves,
+                                      self.filtro(carpetas=[self.dirs["Entrada"]]))
+
+        self.assertEqual((2, 0, []), (balance["borrados"], balance["dudosos"], balance["problemas"]))
+        self.assertEqual([3, 4, 5], self.quedan())
+
+
 for nombre in [n for n in dir(base.Pruebas) if n.startswith("test_")]:
     setattr(Liberar, nombre, None)  # las de la base ya se pasan en su archivo
 del nombre
