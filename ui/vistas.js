@@ -266,7 +266,7 @@ async function buzones(quieto, filtro) {
   if (lista_.etiqueta && !etiquetasU.includes(lista_.etiqueta)) lista_.etiqueta = '';
   const filtros = [['mal', 'Por revisar', activos().some(problema)], ['lleno', 'Casi llenos', activos().some(b => lleno(b) > 75)]].filter(f => f[2]);
   if (lista_.filtro && !filtros.some(f => f[0] === lista_.filtro)) lista_.filtro = '';
-  pinta(`${titulo('Buzones', `<div class="fila"><span>${plural(activos().length, 'buzón', 'buzones')}</span><button type="button" class="icono" id="mas-lista" aria-label="Más opciones" data-tip="Nueva sección e informe">⋯</button></div>`, 'Tus cuentas de correo. Desde aquí las copias, las ordenas y entras en cada una.')}
+  pinta(`${titulo('Buzones', `<div class="fila"><span>${plural(activos().length, 'buzón', 'buzones')}</span><button type="button" class="btn naranja mini" data-accion="nuevo">+ Añadir buzón</button><button type="button" class="icono" id="mas-lista" aria-label="Más opciones" data-tip="Nueva sección e informe">⋯</button></div>`, 'Tus cuentas de correo. Desde aquí las copias, las ordenas y entras en cada una.')}
     <input type="search" class="buscador" id="q" placeholder="Filtrar buzones" aria-label="Filtrar buzones" value="${esc(lista_.texto)}">
     ${filtros.length ? `<div class="fichas">${[['', 'Todos'], ...filtros].map(([v, t]) => `<button type="button" data-ver="${v}" aria-pressed="${v === lista_.filtro}">${t}</button>`).join('')}</div>` : ''}
     ${etiquetasU.length ? `<div class="etiquetas filtro">${etiquetasU.map(n => `<button type="button" class="etiqueta color-${colorDe(n)}" data-etiqueta="${esc(n)}" aria-pressed="${n === lista_.etiqueta}">${esc(n)}</button>`).join('')}</div>` : ''}
@@ -521,7 +521,7 @@ function reponer({campos, abiertos}) {
   app.querySelectorAll('details').forEach((d, i) => { d.open = !!abiertos[i]; });
 }
 
-let pestana = {id: null, cual: 'auto'};
+let pestana = {id: null, cual: 'auto'}, entradaFicha = 'buzones';
 
 async function ficha(id, aviso, quieto) {
   await carga();
@@ -529,14 +529,15 @@ async function ficha(id, aviso, quieto) {
   if (!b) return inicio();
   const h = await api.historial(id);
   const tocado = quieto ? loTocado() : null;
-  seccion('buzones');
+  if (['inicio', 'buzones', 'actividad'].includes(vuelta.vista)) entradaFicha = vuelta.vista;
+  seccion(entradaFicha === 'buzones' ? 'buzones' : entradaFicha);
   vuelta = {vista: 'ficha', id};
   // al entrar en otro buzón se empieza por lo que pide atención; al repintar, donde estabas
   if (pestana.id !== id) pestana = {id, cual: b.conservar && b.por_vencer ? 'seguridad' : b.archivado ? 'historial' : 'auto'};
   const p = problema(b), u = b.ultima, bien = estaBien(b), clave = !!(u && u.clave_mal);
   const carpetas = h.carpetas || [], faltan = carpetas.filter(c => !c.bien);
   const tecnicos = [['Servidor', b.servidor], ['Puerto', `${b.puerto || 993} · SSL/TLS`], ['Usuario', b.usuario || b.correo], ['Carpeta', b.carpeta], ['Ocupa', pesa(b.bytes)]];
-  pinta(`${VOLVER.replace('data-accion="volver"', 'data-accion="buzones"').replace(/Volver/g, 'Buzones')}
+  pinta(`${atrasA(entradaFicha, {inicio: 'Inicio', buzones: 'Buzones', actividad: 'Actividad'}[entradaFicha])}
     <div class="cabeza">${quien(b.correo)}${b.nombre ? `<p class="quieta">${esc(b.nombre)}</p>` : ''}${etiquetas(b)}</div>
     ${b.alerta ? `<div class="banda"><b>${esc(b.alerta.texto)}</b><button type="button" class="btn naranja mini" id="visto">Entendido</button></div>` : ''}
     ${b.archivado ? `<div class="banda"><b>Archivado el ${dia_(b.archivado)}. ${b.conservar_hasta ? 'Conservar hasta el ' + dia_(b.conservar_hasta) + '.' : 'Sin fecha de borrado.'}</b><button type="button" class="btn claro mini" id="reactivar">Volver a activar</button></div>` : ''}
@@ -693,11 +694,13 @@ function listaImportados() {
   return los.length ? `<div class="caja"><h2>Archivos importados</h2><ul class="filas-a">${los.map(i => `<li><button type="button" class="quien-es" data-accion="buscar" data-id="${esc(i.id)}" ${i.esta ? '' : 'disabled'}><b>${esc(i.correo)}</b><small>${i.esta ? `${plural(i.correos, 'correo', 'correos')} · ${esc(dia_(i.fecha))}` : 'La carpeta no está'}</small></button><button type="button" class="enlace" data-importado="${esc(i.id)}">Quitar</button></li>`).join('')}</ul></div>` : '';
 }
 
+let antesDeImportar = 'buscar';
 async function importarCorreo(aviso) {
   await carga();
+  if (['inicio', 'buzones', 'buscar', 'recuperar'].includes(vuelta.vista)) antesDeImportar = vuelta.vista;
   seccion('buscar');
   vuelta = {vista: 'importar'};
-  pinta(`${titulo('Importar correo', '', 'Para buscar aquí tu correo antiguo. El original no se toca.')}<div class="opciones-v">
+  pinta(`${atrasA('atras-importar')}${titulo('Importar correo', '', 'Para buscar aquí tu correo antiguo. El original no se toca.')}<div class="opciones-v">
     ${opcion('data-elegir=""', 'archivo', 'Un archivo', 'Outlook (PST u OST), MBOX o EML. Cierra Outlook antes.')}
     ${opcion('data-elegir="carpeta"', 'carpeta', 'Una carpeta', 'Con archivos .eml dentro.')}</div>
     <p class="error" id="fallo" role="alert" hidden></p>${listaImportados()}`);
@@ -766,7 +769,7 @@ async function actividad() {
     && (!visto.filtro || (visto.filtro === 'fallo' ? s.estado !== 'bien' : s.tipo === visto.filtro)));
   pinta(`${titulo('Actividad', '', 'Qué se ha hecho, cuándo y si salió bien.')}<div class="fichas">${TIPOS_SUCESO.map(([v, t]) => `<button type="button" data-tipo="${v}" aria-pressed="${v === visto.filtro}">${t}</button>`).join('')}</div>
     <label class="campo">Buzón<select id="act-b"><option value="">Todos</option>${datos.buzones.map(b => `<option value="${b.id}">${esc(b.correo)}</option>`).join('')}</select></label>
-    <div class="caja"><ul class="filas-a">${ver.map(s => `<li><button type="button" class="quien-es" data-ficha="${s.id}"><b class="${s.estado === 'bien' ? '' : 'rojo'}">${esc(textoSuceso(s))}</b><small>${esc(s.correo)}${s.estado !== 'bien' && s.problema ? ' · ' + esc(s.problema) : ''}</small></button><small>${esc(fecha(s.fecha))}</small></li>`).join('') || '<li>Nada todavía.</li>'}</ul></div>`);
+    <div class="caja"><ul class="filas-a">${ver.map(s => `<li><button type="button" class="quien-es" data-ficha="${s.id}"><b class="${s.estado === 'bien' ? '' : 'rojo'}">${esc(textoSuceso(s))}</b><small>${esc(s.correo)}${s.estado !== 'bien' && s.problema ? ' · ' + esc(s.problema) : ''}</small></button><small>${esc(fecha(s.fecha))}</small></li>`).join('') || `<li>Nada todavía.${datos.buzones.length ? '' : ' <button type="button" class="btn naranja mini" data-accion="nuevo">Añadir buzón</button>'}</li>`}</ul></div>`);
   $('act-b').value = visto.id;
   $('act-b').onchange = () => { visto.id = $('act-b').value; actividad(); };
   for (const x of app.querySelectorAll('[data-tipo]')) x.onclick = () => { visto.filtro = x.dataset.tipo; actividad(); };

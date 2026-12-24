@@ -237,7 +237,7 @@ function resultadoLiberar(t) {
     ${r.cuota ? `<p class="sub">Buzón al ${Math.round(r.cuota[0] / r.cuota[1] * 100)} %.</p>` : ''}
     ${r.dudosos ? `<p class="nota">${plural(r.dudosos, 'correo se ha quedado', 'correos se han quedado')} en el servidor por prudencia: no cuadraba con la copia.</p>` : ''}
     ${problemas.length ? `<div class="tarjeta">${lista(problemas.map(esc))}</div>` : ''}
-    <div class="fila centro"><button class="btn" data-accion="inicio">Hecho</button>
+    <div class="fila centro"><button class="btn" data-ficha="${t.id}">Ver el buzón</button><button class="btn claro" data-accion="inicio">Ir a Inicio</button>
       ${revisar ? `<button class="btn claro" id="devolver-ya">Recuperarlos</button>` : ''}</div>
     <p class="error" hidden id="fallo" role="alert"></p>`);
   if (revisar) $('devolver-ya').onclick = async () => {

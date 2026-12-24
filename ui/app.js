@@ -26,7 +26,7 @@ function pinta(html, quieto, ancha) {
   app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}">${html}</div>`;
   app.scrollTop = arriba;
   // «Volver» va en la cabecera, a la altura del logo
-  const atras = app.querySelector('.pantalla > [data-accion=buzones]:first-child, .pantalla > p:first-child > .volver');
+  const atras = app.querySelector('.pantalla > p:first-child > .volver');
   const sobra = atras && atras.parentElement.matches('p') ? atras.parentElement : null;
   $('atras').replaceChildren(...atras ? [atras] : []);
   if (sobra) sobra.remove();
@@ -123,6 +123,9 @@ function agendaTexto(r) {
 }
 const VOLVER = '<p><button class="icono volver" data-tip="Volver" aria-label="Volver" data-accion="volver"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button></p>';
 
+// «Volver» a una sección concreta
+const atrasA = (vista, nombre = 'Volver') => VOLVER.replace('data-accion="volver"', `data-accion="${vista}"`).replace(/Volver/g, nombre);
+
 /* ---- Alta ---- */
 const opcionesRepetir = v => [['no', 'No repetir'], ['dia', 'Cada día'], ['semana', 'Cada semana (lunes)'], ['mes', 'Cada mes (día 1)']]
   .map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
@@ -131,10 +134,12 @@ const opcionesRepetir = v => [['no', 'No repetir'], ['dia', 'Cada día'], ['sema
 let borrador = {};
 const DEL_BORRADOR = ['correo', 'destino', 'repetir', 'hora', 'servidor', 'puerto', 'usuario'];
 
+let antesDeNuevo = '';
 function nuevo() {
   seccion('nuevo');
+  if (vuelta.vista !== 'nuevo') antesDeNuevo = ['buzones', 'inicio'].includes(vuelta.vista) ? vuelta.vista : '';
   vuelta = {vista: 'nuevo'};
-  pinta(`${titulo('¿Qué buzón <em>copiamos</em>?', '', 'Escribe tu dirección y contraseña para hacer la primera copia.')}
+  pinta(`${antesDeNuevo && datos.buzones.length ? atrasA(antesDeNuevo) : ''}${titulo('¿Qué buzón <em>copiamos</em>?', '', 'Escribe tu dirección y contraseña para hacer la primera copia.')}
     <form class="tarjeta" id="alta" novalidate>
       <label class="campo">Correo<input type="email" id="correo" placeholder="nombre@tuempresa.com" autocomplete="off" spellcheck="false"></label>
       <label class="campo">Contraseña<input type="password" id="clave" autocomplete="off"><small class="quieta">La misma con la que entras a tu correo.</small></label>
@@ -331,7 +336,8 @@ async function resultadoCopia(t) {
       <div class="firma hecha" aria-hidden="true"></div>
       <div class="tres"><div><b>${miles(r.correos)}</b>correos comprobados</div><div><b>${tamano(r.bytes)}</b>en tu ordenador</div><div><b>${esc(b ? cuando(b) : 'A mano')}</b>cuándo se copia</div></div>
       <p class="sub">${agendaTexto(r) ? `También ${agendaTexto(r)}.` : 'Este servidor no ofrece contactos ni calendarios: solo se ha copiado el correo.'}</p>
-      <div class="fila centro"><button class="btn" data-accion="inicio">Hecho</button><button class="btn claro" data-accion="abrir" data-id="${t.id}">Abrir carpeta</button></div>
+      <div class="fila centro"><button class="btn" data-ficha="${t.id}">Ver el buzón</button><button class="btn claro" data-accion="buscar" data-id="${t.id}">Ver los correos</button><button class="btn claro" data-accion="nuevo">Añadir otro buzón</button></div>
+      <div class="otras"><button type="button" class="enlace" data-accion="abrir" data-id="${t.id}">Abrir carpeta</button> <button type="button" class="enlace" data-accion="inicio">Ir a Inicio</button></div>
       <p class="error" hidden id="e-${t.id}" role="alert"></p>
       ${r.perdidos ? `<p class="nota" style="margin-top:12px">${plural(r.perdidos, 'correo antiguo estaba dañado', 'correos antiguos estaban dañados')} y ya no está en el servidor: no se puede recuperar.</p>` : ''}
       <p class="quieta" style="overflow-wrap:anywhere">La copia no va cifrada: cuida quién usa este ordenador.</p>`);
@@ -344,7 +350,7 @@ async function resultadoCopia(t) {
       ${lista(r.problemas.map(p => `<b>${esc(p)}</b>`))}
       <p style="margin:6px 0 14px">${r.correos ? `${plural(r.correos, 'correo guardado', 'correos guardados')}. ` : ''}Al volver a intentarlo solo se descarga lo que falta.</p>
       <div class="fila"><button class="btn naranja" data-accion="copiar" data-id="${t.id}">Volver a intentar</button>
-      ${r.clave_mal ? `<button class="btn claro" data-accion="ajustes" data-id="${t.id}">Cambiar contraseña</button>` : ''}
+      <button class="btn claro" data-ficha="${t.id}">${r.clave_mal ? 'Cambiar contraseña' : 'Ver el buzón'}</button>
       <button class="btn claro" data-accion="inicio">Más tarde</button></div>
     </div></div>`);
 }
@@ -360,7 +366,7 @@ async function resultadoTodos(t) {
     <div class="tarjeta">${(r.buzones || []).map(b => `<p><b>${esc(b.correo)}</b><br>${b.estado === 'bien' ? (mover_ ? 'Movida.' : segunda_ ? 'Al día.' : vuelta ? plural(b.correos, 'correo recuperado', 'correos recuperados') : plural(b.correos, 'correo comprobado', 'correos comprobados')) : esc(b.problema || 'Se quedó a medias.') + arreglar(b.correo)}</p>`).join('')}
     ${(r.sin_clave || []).map(c => `<p><b>${esc(c)}</b><br>Sin copiar: falta su contraseña.${arreglar(c)}</p>`).join('')}
     ${(r.problemas || []).map(p => `<p>${esc(p)}</p>`).join('')}</div>
-    <div class="fila centro">${!segunda_ && preferencias.migracion && preferencias.migracion.paso ? '<button class="btn naranja" data-accion="migracion">Seguir con el cambio</button>' : ''}<button class="btn" data-accion="inicio">Hecho</button></div>`);
+    <div class="fila centro">${!segunda_ && preferencias.migracion && preferencias.migracion.paso ? '<button class="btn naranja" data-accion="migracion">Seguir con el cambio</button>' : ''}<button class="btn" data-accion="buzones">Ver los buzones</button><button class="btn claro" data-accion="inicio">Ir a Inicio</button></div>`);
 }
 
 function resultadoRepaso(t) {
@@ -371,10 +377,11 @@ function resultadoRepaso(t) {
     ${r.correos ? `<p class="sub">${plural(r.correos, 'correo leído', 'correos leídos')}</p>` : ''}
     ${r.problemas.length ? `<div class="tarjeta">${lista(r.problemas.map(esc))}<p>Pulsa «Volver a copiar»: recupera lo que siga en el servidor.</p></div>` : ''}
     <div class="fila centro">${r.problemas.length ? `<button class="btn naranja" data-accion="copiar" data-id="${t.id}">Volver a copiar</button>` : ''}
-    <button class="btn" data-accion="inicio">Hecho</button></div>`);
+    <button class="btn ${r.problemas.length ? 'claro' : ''}" data-ficha="${t.id}">Volver al buzón</button></div>`);
 }
 
 function resultadoRestauracion(t) {
+  const suyo = datos.buzones.find(b => b.correo === t.correo);
   const r = t.resultado, bien = r.estado === 'bien', nada = bien && !r.subidos;
   pinta(`<h1>${nada ? 'No faltaba <em>nada</em>' : bien ? 'Tu correo ha <em>vuelto</em>' : r.estado === 'cancelada' ? 'Recuperación <em>parada</em>' : 'No se ha podido <em>recuperar todo</em>'}</h1>
     ${quien(t.correo)}
@@ -384,7 +391,8 @@ function resultadoRestauracion(t) {
     ${agendaTexto(r) ? `<p class="sub">También ${agendaTexto(r)}.</p>` : ''}
     ${(r.problemas || []).length ? `<div class="tarjeta">${lista(r.problemas.map(esc))}<p>Puedes repetirlo: no se duplica nada.</p></div>` : ''}
     <div class="fila centro">${bien ? '' : '<button class="btn naranja" data-accion="reintentar">Volver a intentar</button>'}
-    <button class="btn ${bien ? '' : 'claro'}" data-accion="inicio">Hecho</button></div>`);
+    ${suyo ? `<button class="btn ${bien ? '' : 'claro'}" data-ficha="${suyo.id}">Ver el buzón</button>` : ''}
+    ${bien ? '<button class="btn claro" data-accion="restaurar">Recuperar otra cosa</button>' : ''}<button class="btn claro" data-accion="inicio">Ir a Inicio</button></div>`);
 }
 
 /* ---- Recuperar ---- */
@@ -627,6 +635,7 @@ document.addEventListener('click', async e => {
   if (enlace) api.abrir_enlace(enlace);
   if (accion === 'inicio') inicio();
   else if (accion === 'volver') volver();
+  else if (accion === 'atras-importar') ir(antesDeImportar);
   else if (accion === 'buzones') buzones(false, b.dataset.filtro || '');
   else if (accion === 'actividad') actividad();
   else if (accion === 'nuevo') nuevo();

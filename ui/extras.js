@@ -175,7 +175,7 @@ async function grandes(id) {
   pinta(`${VOLVER}<h1>Lo que más <em>ocupa</em></h1>${quien(b.correo)}<div class="tarjeta"><p class="quieta" id="cuantos" role="status">Mirando la copia…</p>
     <ul class="correos" id="correos"></ul><p class="error" id="fallo" role="alert" hidden></p>
     <button class="btn naranja ancho" id="sacar" hidden>Guardar sus adjuntos en una carpeta</button>
-    <p class="quieta">Para liberar sitio en el buzón, bórralos desde tu correo o usa «Liberar espacio». La copia los conserva según el plazo del buzón.</p></div>`);
+    <p class="quieta">Para liberar sitio en el buzón, bórralos desde tu correo o usa ${b.tipo === 'google' || b.archivado ? '«Liberar espacio»' : `<button type="button" class="enlace" data-accion="liberar" data-id="${id}">Liberar espacio</button>`}. La copia los conserva según el plazo del buzón.</p></div>`);
   vuelta = {vista: 'ficha', id};
   const r = await api.grandes(id);
   if (!$('correos')) return;

@@ -3,6 +3,7 @@ de mentira y la maneja. Números del informe. COPIA_UI permite probar otra versi
 import json
 import os
 import time
+import re
 import unittest
 from pathlib import Path
 
@@ -135,7 +136,7 @@ def escenas(falsa, mira, haz):
     haz("q('.pendiente [data-ficha]').click()")
     r["26b"] = mira("[visible(q('#nueva')), todos('#arregla button').map(b=>b.textContent)]")
     haz("q('[data-pestana=mas]').click()")
-    r["30"] = mira("(()=>{const v=q('[data-accion=buzones]').getBoundingClientRect(), x=q('#quitar')"
+    r["30"] = mira("(()=>{const v=q('#atras button').getBoundingClientRect(), x=q('#quitar')"
                    ".getBoundingClientRect(); return [Math.abs(x.top-v.top), q('#quitar').className]})()")
     inicio(buzones=[buzon("interrumpida", tiene_clave=False)])
     haz("q('[data-accion=copiar]').click()")
@@ -422,6 +423,15 @@ class Ventana(unittest.TestCase):
         for texto in self.visto("32"):
             self.assertIn("correo", texto)
 
+
+
+class Botones(unittest.TestCase):
+    def test_todo_boton_con_accion_tiene_quien_la_atienda(self):
+        codigo = "".join(p.read_text(encoding="utf-8") for p in UI.glob("*.js"))
+        codigo += (UI / "index.html").read_text(encoding="utf-8")
+        puestas = set(re.findall(r'data-accion="([a-z-]+)"', codigo))
+        atendidas = set(re.findall(r"(?:accion|dataset\.accion) === '([a-z-]+)'", codigo))
+        self.assertEqual(set(), puestas - atendidas)
 
 
 if __name__ == "__main__":
