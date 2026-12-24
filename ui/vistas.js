@@ -456,7 +456,8 @@ async function buzones(quieto, filtro) {
     const r = await api.copiar_todos([...lista_.marcados]);
     if (r.error) return error($('fallo'), r.error);
     lista_.marcados.clear();
-    trabajo();
+    if (r.encolado) marcados();
+    arranca(r);
   };
   $('m-repetir').onclick = async () => {
     const fallan = [];
@@ -923,6 +924,7 @@ async function arrancar() {
   await carga();
   const t = await api.estado_trabajo();
   if (t.activo) trabajo(); else inicio();
+  vigilaCola();
   mirarVersion(); // sin esperar: la pantalla no depende de internet
 }
 async function mirarVersion() {

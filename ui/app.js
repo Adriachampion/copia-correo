@@ -257,6 +257,72 @@ function varias(restaurando) {
   };
 }
 
+/* ---- La cola, abajo a la derecha ---- */
+// mientras se copia o se revisa se puede seguir usando el programa
+const SIN_BLOQUEO = ['copia', 'todos', 'comprobacion'];
+const HACIENDO = {copia: 'Copiando', todos: 'Copiando', comprobacion: 'Revisando', restauracion: 'Recuperando', restaurar_varias: 'Recuperando',
+  liberar: 'Liberando espacio', importar: 'Importando', archivo: 'Archivando', segunda: 'Segunda copia', comparar: 'Comparando', mover: 'Moviendo'};
+let sondeoCola, enPantalla = 0, colaPintada = '';
+
+// lo que se pide mientras hay otra cosa en marcha se pone a la cola
+const arranca = r => {
+  if (!r.encolado) return trabajo();
+  $('cola').classList.remove('plegada');
+  $('cola-cabeza').setAttribute('aria-expanded', 'true');
+  return vigilaCola();
+};
+
+async function vigilaCola() {
+  clearTimeout(sondeoCola);
+  if (!api.cola) return;
+  const c = await api.cola();
+  if (!c || !c.esperan) return;
+  pintaCola(c);
+  if (c.actual || c.esperan.length) sondeoCola = setTimeout(vigilaCola, 500);
+}
+
+function pintaCola({actual, esperan, hechos}) {
+  // lo que bloquea la ventana ya se está viendo entero
+  const aLaVista = actual && (!SIN_BLOQUEO.includes(actual.tipo) || actual.n === enPantalla && $('relleno'));
+  const hay = esperan.length || hechos.length || (actual && !aLaVista);
+  $('cola').hidden = !hay;
+  document.body.classList.toggle('con-cola', !!hay);
+  if (!hay) { colaPintada = ''; return; }
+  const quien_ = t => t.correo || plural(t.cuantos || (t.ids || []).length, 'buzón', 'buzones');
+  const firma = JSON.stringify([actual && actual.n, esperan.map(e => e.n), hechos.map(h => h.n)]);
+  if (firma !== colaPintada) {
+    colaPintada = firma;
+    const titulo = actual ? `${HACIENDO[actual.tipo] || 'Trabajando'}${esperan.length ? ` · ${esperan.length} en espera` : ''}` : 'Terminado';
+    $('cola-titulo').textContent = titulo;
+    $('cola-lista').innerHTML = hechos.map(h => `<li class="${h.estado === 'bien' ? 'bien' : 'mal'}"><i aria-hidden="true">${h.estado === 'bien' ? '✓' : '!'}</i>
+        <div><b>${esc(h.correo || 'Varios buzones')}</b><small>${h.estado === 'bien' ? 'Terminado' : h.estado === 'cancelada' ? 'Parado' : 'Hay algo que revisar'}</small></div>
+        ${h.id ? `<button type="button" class="enlace" data-ficha="${h.id}">Ver</button>` : ''}</li>`).join('')
+      + (actual ? `<li class="ahora"><i aria-hidden="true">›</i><div><button type="button" class="enlace" data-cola="ver" id="cola-quien"></button><small id="cola-paso"></small><span class="avance"><span id="cola-avance"></span></span></div>
+        <button type="button" class="quita" data-cola="parar" aria-label="Parar" data-tip="Parar">×</button></li>` : '')
+      + esperan.map(e => `<li><i aria-hidden="true">…</i><div><b>${esc(quien_(e))}</b><small>${e.tipo === 'comprobacion' ? 'Revisión en espera' : 'Copia en espera'}</small></div>
+        <button type="button" class="quita" data-cola-quita="${e.n}" aria-label="Quitar de la cola" data-tip="Quitar de la cola">×</button></li>`).join('')
+      + (hechos.length ? '<li class="pie-cola"><button type="button" class="enlace" data-cola="limpiar">Quitar lo terminado</button></li>' : '');
+  }
+  if (actual) {
+    $('cola-quien').textContent = quien_(actual);
+    $('cola-paso').textContent = actual.total ? actual.hechos >= actual.total ? 'Comprobando que está todo…' : `${miles(actual.hechos)} de ${miles(actual.total)}` : 'Preparando…';
+    $('cola-avance').style.width = actual.total ? Math.min(100, actual.hechos / actual.total * 100) + '%' : '4%';
+  }
+}
+
+$('cola').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'cola-cabeza') return b.setAttribute('aria-expanded', !$('cola').classList.toggle('plegada'));
+  if (b.dataset.cola === 'ver') { await trabajo(); }
+  else if (b.dataset.cola === 'parar') { if (await preguntar('¿Paramos?', 'Lo ya hecho se conserva. Lo que espera en la cola sigue.', 'Parar', false, 'Seguir')) await api.cancelar(); }
+  else if (b.dataset.cola === 'limpiar') await api.olvidar_hechos();
+  else if (b.dataset.colaQuita) await api.quitar_cola(Number(b.dataset.colaQuita));
+  else return;
+  colaPintada = '';
+  vigilaCola();
+});
+
 /* ---- Trabajo en marcha ---- */
 async function copiar(id) {
   let r = await api.copiar(id);
@@ -267,7 +333,8 @@ async function copiar(id) {
     r = await api.copiar(id, clave);
   }
   if (r.error) { await ficha(id); const e = $('e-' + id); if (e) error(e, r.error); return; }
-  trabajo();
+  if (r.encolado) await ficha(id, 'Puesto en la cola: empezará cuando acabe lo que está en marcha.');
+  arranca(r);
 }
 
 async function trabajo() {
@@ -278,12 +345,16 @@ async function trabajo() {
   const otro = {segunda: 'Haciendo la <em>segunda copia</em>', comparar: '<em>Comparando</em> los dos servidores', archivo: 'La copia <em>final</em>', mover: '<em>Moviendo</em> la copia'}[t0.tipo];
   pinta(`<h1>${otro || (repaso ? 'Comprobando tu <em>copia</em>' : copia ? 'Copiando tu <em>correo</em>' : 'Recuperando tu <em>correo</em>')}</h1>
     ${quien(t0.correo, 'quien')}
-    <div class="firma" aria-hidden="true"><div class="relleno" id="relleno"></div></div>
+    <div class="firma" aria-hidden="true"><div class="liquido libera" id="relleno"></div></div>
     <p class="cifra"><span id="hechos">0</span> <small id="total"></small></p>
     <p class="haciendo" id="haciendo" aria-live="polite">Preparando…</p>
     <div class="fila centro"><button class="btn claro" id="parar">${repaso ? 'Parar' : 'Cancelar'}</button></div>
     <p class="quieta">${t0.tipo === 'mover' ? 'La original no se quita hasta comprobar que la nueva está entera.' : t0.tipo === 'segunda' || t0.tipo === 'comparar' ? 'Solo se lee: el correo no se toca.' : repaso ? 'Se lee cada archivo guardado. No hace falta internet.' : copia ? 'Si cancelas, la próxima vez sigue donde se quedó.' : 'Si cancelas, lo ya subido se queda y no se repetirá.'}</p>`);
-  $('lado').inert = true;
+  const libre = SIN_BLOQUEO.includes(t0.tipo);
+  $('lado').inert = !libre;
+  enPantalla = t0.n || 0;
+  if (libre) $('parar').insertAdjacentHTML('afterend', '<button class="btn claro" data-accion="inicio">Seguir usando el programa</button>');
+  vigilaCola();
   $('parar').onclick = async () => {
     if (await preguntar('¿Paramos?', t0.tipo === 'mover' ? 'La copia que se está moviendo se queda donde estaba.' : repaso ? 'No se sabrá si la copia está bien.' : copia ? 'La copia quedará incompleta.' : 'La restauración quedará a medias.', 'Parar', false, 'Seguir')) {
       await api.cancelar();
@@ -291,15 +362,15 @@ async function trabajo() {
     }
   };
   const mira = async () => {
-    const t = await api.estado_trabajo();
-    if (!$('relleno')) return;
-    if (!t.activo) { $('lado').inert = false; if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); return t.tipo === 'segunda' || t.tipo === 'mover' ? resultadoTodos(t) : t.tipo === 'archivo' ? resultadoArchivo(t) : t.tipo === 'comparar' ? (resultadoComparar = t.resultado.comparados || [], migracion()) : todos || varias ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
-    $('relleno').style.transform = `scaleY(${t.total ? Math.min(1, t.hechos / t.total) : 0})`;
+    const t = await api.estado_trabajo(t0.n);
+    if (!$('relleno') || enPantalla !== (t0.n || 0)) return;
+    if (!t.activo) { $('lado').inert = false; if ($('dlg-pregunta').open) $('dlg-pregunta').close('no'); if (t.n && api.olvidar_hechos) api.olvidar_hechos(t.n); return t.tipo === 'segunda' || t.tipo === 'mover' ? resultadoTodos(t) : t.tipo === 'archivo' ? resultadoArchivo(t) : t.tipo === 'comparar' ? (resultadoComparar = t.resultado.comparados || [], migracion()) : todos || varias ? resultadoTodos(t) : repaso ? resultadoRepaso(t) : copia ? resultadoCopia(t) : resultadoRestauracion(t); }
+    $('relleno').style.height = altura(t.total ? t.hechos / t.total : 0.001);
     if (todos || varias || otro) $('quien').textContent = t.correo;
     $('hechos').textContent = miles(t.hechos);
     $('total').textContent = t.total ? 'de ' + miles(t.total) : '';
     const nombre = (t.carpeta || '').replace(/^INBOX$/i, 'Entrada').replace(/^INBOX[./]/i, '');
-    const texto = t.tipo === 'mover' ? 'Copiando y comparando archivos…' : t.segunda ? 'Actualizando la segunda copia…' : t.tipo === 'comparar' ? 'Contando correos…' : t.comprobando ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Restaurando'} ${nombre}` : 'Preparando…';
+    const texto = t.tipo === 'mover' ? 'Copiando y comparando archivos…' : t.segunda ? 'Actualizando la segunda copia…' : t.tipo === 'comparar' ? 'Contando correos…' : t.comprobando || (t.total && t.hechos >= t.total) ? 'Comprobando que está todo…' : nombre ? `${copia ? 'Guardando' : 'Restaurando'} ${nombre}` : 'Preparando…';
     if ($('haciendo').textContent !== texto) $('haciendo').textContent = texto;
     sondeo = setTimeout(mira, 300);
   };
@@ -651,10 +722,10 @@ document.addEventListener('click', async e => {
   else if (accion === 'buscar') explorar(id);
   else if (accion === 'importar') importarCorreo();
   else if (b.dataset.importado) quitarImportado(b.dataset.importado);
-  else if (accion === 'todos') { b.disabled = true; const r = await api.copiar_todos(); if (r.error) { b.disabled = false; b.textContent = r.error; } else trabajo(); }
+  else if (accion === 'todos') { b.disabled = true; const r = await api.copiar_todos(); if (r.error) { b.disabled = false; b.textContent = r.error; } else arranca(r); }
   else if (accion === 'comprobar') {
     const r = await api.comprobar(id);
-    if (!r.error) trabajo(); else if ($('e-' + id)) error($('e-' + id), r.error);
+    if (!r.error) arranca(r); else if ($('e-' + id)) error($('e-' + id), r.error);
   }
   else if (accion === 'abrir') { const r = await api.abrir_carpeta(id); if (r.error && $('e-' + id)) error($('e-' + id), r.error); }
 });

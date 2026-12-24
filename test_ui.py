@@ -69,7 +69,7 @@ class Falsa:
     def restaurar_plan(self, carpeta):
         return {"carpetas": []}
 
-    def estado_trabajo(self):
+    def estado_trabajo(self, n=None):
         return self.trabajo
 
     def en_la_nube(self, ruta):

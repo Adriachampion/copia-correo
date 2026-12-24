@@ -416,6 +416,7 @@ class Api(extras_api.Extras):
         self._arranque = arranque
         self._claves = {}  # contraseñas no guardadas, solo mientras la app esté abierta
         self._trabajo = {"activo": False}
+        self._cola, self._hechos, self._n = [], {}, 0  # lo que espera turno y lo terminado
         self._vistos = {}  # lo que se enseñó en «Liberar espacio»
         self._parar = threading.Event()
         self._cerrojo = threading.Lock()
@@ -467,7 +468,8 @@ class Api(extras_api.Extras):
         ocupadas = {b["seccion"] for b in lista}
         preferencias["secciones"] = [s for s in preferencias["secciones"]
                                      if s in ocupadas or s not in preferencias["secciones_solas"]]
-        destino = preferencias["destino"] or bz.destino_por_defecto()
+        destino = (bz.en_su_unidad(preferencias["destino"]) if preferencias["destino"]
+                   else bz.destino_por_defecto())
         actividad.sort(key=lambda s: str(s.get("fecha", "")), reverse=True)
         return {"buzones": lista, "destino": destino, "ayuda": AYUDA, "version": VERSION,
                 "preferencias": preferencias, "portable": bool(bz.portable()),
@@ -563,8 +565,12 @@ class Api(extras_api.Extras):
     def detectar(self, correo):
         return bz.tipo_de(str(correo), self._mx)
 
-    def estado_trabajo(self):
-        return dict(self._trabajo)
+    def estado_trabajo(self, n=None):
+        """El trabajo en marcha; con «n», ese aunque ya haya empezado el siguiente."""
+        with self._cerrojo:
+            if n and self._trabajo.get("n") != n and n in self._hechos:
+                return dict(self._hechos[n])
+            return dict(self._trabajo)
 
     # --- alta y ajustes ------------------------------------------------------
     def alta(self, datos):
@@ -645,6 +651,7 @@ class Api(extras_api.Extras):
             self._claves[buzon["id"]] = clave
         if not bz.anadir(buzon):
             return {"error": "Ese buzón ya está en la lista.", "campo": "correo"}
+        bz.preferir(destino=destino)  # la próxima alta propone la última carpeta usada
         if repetir != "no":
             try:
                 self._programar(buzon["id"], repetir, hora)
@@ -863,23 +870,72 @@ class Api(extras_api.Extras):
         return {}
 
     # --- copiar y restaurar --------------------------------------------------
-    def _lanzar(self, datos, funcion):
+    def _lanzar(self, datos, funcion, en_cola=False):
+        """Un trabajo cada vez. Los que admiten cola esperan su turno."""
         with self._cerrojo:
-            if self._trabajo.get("activo"):
-                return {"error": "Ya hay un trabajo en marcha."}
-            self._parar.clear()
-            self._trabajo = {"activo": True, "hechos": 0, "total": 0, "carpeta": "", **datos}
+            if not self._trabajo.get("activo"):
+                self._n += 1
+                self._empezar(self._n, datos, funcion)
+                return {}
+            if not en_cola:
+                return {"error": "Hay un trabajo en marcha. Espera a que termine."}
+            igual = lambda d: all(d.get(k) == datos.get(k) for k in ("tipo", "id", "ids"))
+            if not any(igual(e[1]) for e in self._cola):
+                self._n += 1
+                self._cola.append((self._n, datos, funcion))
+            return {"encolado": True}
+
+    def _empezar(self, n, datos, funcion):  # con el cerrojo cogido
+        self._parar.clear()
+        self._trabajo = {"activo": True, "n": n, "hechos": 0, "total": 0, "carpeta": "", **datos}
 
         def trabajo():
             try:
                 resultado = funcion(lambda paso: self._trabajo.update(paso), self._parar.is_set)
+            except Aviso as error:
+                resultado = {"estado": "fallo", "correos": 0, "problemas": [str(error)]}
             except Exception:  # que la ventana no se quede esperando
                 log.exception("trabajo")
                 resultado = {"estado": "fallo", "problemas": [
                     "Algo ha fallado. Vuelve a intentarlo; si se repite, escríbenos a " + AYUDA + "."]}
-            self._trabajo.update(activo=False, resultado=resultado)
+            with self._cerrojo:
+                self._trabajo.update(activo=False, resultado=resultado)
+                self._hechos[n] = dict(self._trabajo)
+                for viejo in list(self._hechos)[:-20]:
+                    del self._hechos[viejo]
+                if self._cola:
+                    self._empezar(*self._cola.pop(0))
 
         threading.Thread(target=trabajo, daemon=True).start()
+
+    def cola(self):
+        """Lo que se está haciendo, lo que espera y lo terminado sin ver."""
+        with self._cerrojo:
+            return {"actual": dict(self._trabajo) if self._trabajo.get("activo") else None,
+                    "esperan": [{"n": n, "tipo": d["tipo"], "correo": d.get("correo", ""),
+                                 "cuantos": len(d.get("ids") or ())} for n, d, _ in self._cola],
+                    "hechos": [{"n": n, "tipo": t["tipo"], "id": t.get("id", ""),
+                                "correo": t.get("correo", ""),
+                                "estado": t["resultado"].get("estado", "bien")}
+                               for n, t in self._hechos.items()]}
+
+    def quitar_cola(self, n):
+        with self._cerrojo:
+            self._cola = [e for e in self._cola if e[0] != n]
+        return {}
+
+    def vaciar_cola(self):
+        with self._cerrojo:
+            self._cola = []
+        return {}
+
+    def olvidar_hechos(self, n=None):
+        """Quita de la lista lo terminado que ya se ha visto."""
+        with self._cerrojo:
+            if n is None:
+                self._hechos = {}
+            else:
+                self._hechos.pop(n, None)
         return {}
 
     def copiar(self, ident, clave=""):
@@ -896,12 +952,14 @@ class Api(extras_api.Extras):
         if not buzon["recordar"]:
             self._claves[ident] = clave
         def funcion(progreso, parar):
+            if not bz.buscar(ident):  # quitado mientras esperaba turno
+                return {"estado": "cancelada", "correos": 0, "problemas": []}
             resultado = hacer_copia(ident, clave, self._conexion, progreso, parar, self._pedir)
             if resultado.get("clave_mal"):
                 self._claves.pop(ident, None)  # que la vuelva a preguntar
             return resultado
 
-        return self._lanzar({"tipo": "copia", "id": ident, "correo": buzon["correo"]}, funcion)
+        return self._lanzar({"tipo": "copia", "id": ident, "correo": buzon["correo"]}, funcion, en_cola=True)
 
     def _clave_de(self, buzon):
         return clave_guardada(buzon, self._claves)
@@ -928,7 +986,8 @@ class Api(extras_api.Extras):
         def funcion(progreso, parar):
             return self._copiar_lista(con, [b["correo"] for b, _ in sin], progreso, parar)
 
-        return self._lanzar({"tipo": "todos", "correo": ""}, funcion)
+        ids = sorted(b["id"] for b, _ in con)
+        return self._lanzar({"tipo": "todos", "correo": "", "ids": ids}, funcion, en_cola=True)
 
     def _copiar_lista(self, con, sin, progreso, parar, fallidos=()):
         hechos = []
@@ -1085,7 +1144,7 @@ class Api(extras_api.Extras):
                     "bytes": octetos, "problemas": problemas[:20]}
 
         return self._lanzar({"tipo": "comprobacion", "id": ident, "correo": buzon["correo"]},
-                            funcion)
+                            funcion, en_cola=True)
 
     def _anotar_dano(self, ident, carpeta, total, problemas):
         """Inicio deja de decir que está todo, y la próxima copia relee y repara."""

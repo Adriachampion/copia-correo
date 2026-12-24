@@ -5,6 +5,7 @@ import ssl
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 import xml.dom.minidom
@@ -73,6 +74,46 @@ class Aplicacion(unittest.TestCase):
         self.alta()
         self.assertEqual([bz.SERVIDOR_THEBITS], self.probados)
         self.assertEqual([], self.programadas)
+
+    def test_la_ultima_carpeta_usada_queda_por_defecto(self):
+        otra = str(self.tmp / "otra carpeta")
+        self.alta(destino=otra)
+        self.assertEqual(otra, self.api.inicio()["destino"])
+        self.api.alta(self.datos(correo="mal", destino=str(self.tmp / "no")))
+        self.assertEqual(otra, self.api.inicio()["destino"])  # un alta fallida no la cambia
+
+    def test_las_copias_pedidas_a_la_vez_hacen_cola(self):
+        uno, dos = self.alta(), self.alta(correo="luis@empresa.com")
+        sigue = threading.Event()
+        self.api._lanzar({"tipo": "liberar", "id": "x", "correo": "x@x.es"},
+                         lambda progreso, parar: sigue.wait(10) and {"estado": "bien"})
+        self.assertEqual({"encolado": True}, self.api.copiar(uno))
+        self.assertEqual({"encolado": True}, self.api.copiar(dos))
+        self.assertEqual({"encolado": True}, self.api.copiar(dos))  # repetida: no se duplica
+        self.assertEqual(2, len(self.api.cola()["esperan"]))
+        self.assertIn("error", self.api._lanzar({"tipo": "mover"}, lambda p, s: {}))
+        sigue.set()
+        for _ in range(500):
+            cola = self.api.cola()
+            if not cola["actual"] and not cola["esperan"]:
+                break
+            time.sleep(0.02)
+        self.assertEqual(["liberar", "copia", "copia"], [h["tipo"] for h in cola["hechos"]])
+        self.assertEqual(["bien"] * 3, [h["estado"] for h in cola["hechos"]])
+        primero = cola["hechos"][0]["n"]
+        self.assertEqual("liberar", self.api.estado_trabajo(primero)["tipo"])
+        self.api.olvidar_hechos()
+        self.assertEqual([], self.api.cola()["hechos"])
+
+    def test_lo_que_espera_se_puede_quitar(self):
+        uno = self.alta()
+        sigue = threading.Event()
+        self.api._lanzar({"tipo": "liberar"}, lambda progreso, parar: sigue.wait(10) and {"estado": "bien"})
+        self.api.copiar(uno)
+        self.api.quitar_cola(self.api.cola()["esperan"][0]["n"])
+        self.assertEqual([], self.api.cola()["esperan"])
+        sigue.set()
+        self.esperar()
 
     def test_alta_rechaza_datos_malos(self):
         for mal, campo in (({"correo": "ana"}, "correo"), ({"clave": ""}, "clave"),

@@ -181,6 +181,7 @@ def ventana(minimizada=False):
                 api.estado_trabajo()["tipo"], "liberando espacio")
             if api._ventana.create_confirmation_dialog(
                     TITULO, f"Se está {haciendo}. ¿Pararlo? Podrás cerrar en unos segundos."):
+                api.vaciar_cola()
                 api.cancelar()
             return False
         que = {"copia": "una copia", "restauracion": "una recuperación",
@@ -189,6 +190,7 @@ def ventana(minimizada=False):
                "segunda": "una segunda copia", "comparar": "una comparación"}.get(api.estado_trabajo()["tipo"], "un trabajo")
         if api._ventana.create_confirmation_dialog(
                 TITULO, f"Hay {que} en marcha. ¿Cerrar y dejarla a medias?"):
+            api.vaciar_cola()
             api.cancelar()
             return True
         if icono:

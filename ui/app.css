@@ -52,8 +52,7 @@ input[type=search], input[type=email], input[type=text], input[type=password], i
 .nota a { color: var(--tb-ink); font-weight: 600; }
 
 /* La firma: el cuadrado dentro del cuadrado, que se llena */
-.firma { position: relative; width: 230px; height: 230px; margin: 4px auto 18px; border: 44px solid var(--tb-ts-blue); background: var(--tb-white); }
-.relleno { position: absolute; inset: 0; background: var(--tb-ts-orange); transform-origin: bottom; transform: scaleY(0); }
+.firma { position: relative; width: 230px; height: 230px; margin: 4px auto 18px; border: 44px solid var(--tb-ts-blue); background: var(--tb-white); overflow: hidden; isolation: isolate; }
 .firma.hecha .relleno { transform: none !important; background: var(--tb-white); }
 .firma.hecha::after { content: ""; position: absolute; inset: 28px; background: var(--tb-ts-blue); animation: encaja var(--tb-dur-slow) var(--tb-ease-spring); }
 @keyframes encaja { from { transform: scale(2.4); background: var(--tb-ts-orange); } }
@@ -122,9 +121,9 @@ input[type=date] { display: block; width: 100%; margin-top: 6px; padding: 10px 1
 .resumen .cifra, .centrada .cifra { font-size: var(--t-cifra); margin-top: 14px; }
 .resumen .quieta { margin: 0; }
 .tanque { position: relative; width: 190px; height: 190px; flex: none; border: 22px solid var(--tb-ts-blue); background: var(--tb-white); overflow: hidden; isolation: isolate; }
-.liquido { position: absolute; left: 0; right: 0; bottom: 0; height: 0; transition: height .7s var(--tb-ease-out);
+.liquido { position: absolute; left: 0; right: 0; bottom: 0; height: 0; transition: height 1.2s linear;
   --ola: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10C25 -2 25 -2 50 10S75 22 100 10V20H0Z'/%3E%3C/svg%3E"); }
-.liquido::before { content: ""; position: absolute; left: 0; bottom: 100%; width: 200%; height: 4px; margin-bottom: -1px; background: inherit; -webkit-mask: var(--ola) repeat-x 0 0/146px 4px; mask: var(--ola) repeat-x 0 0/146px 4px; animation: oleaje 9s linear infinite; }
+.liquido::before { content: ""; position: absolute; left: 0; bottom: 100%; width: calc(100% + 146px); height: 7px; margin-bottom: -1px; background: inherit; -webkit-mask: var(--ola) repeat-x 0 0/146px 7px; mask: var(--ola) repeat-x 0 0/146px 7px; animation: oleaje 9s linear infinite; }
 .liquido.libera { background: var(--tb-ts-orange); }
 .liquido.queda { background: #3d5a78; }
 .liquido.queda::before { animation-direction: reverse; animation-duration: 12s; }
@@ -510,3 +509,19 @@ label.campo .quieta { display: block; text-align: left; margin: 6px 0 0; font-we
 .opciones-v small { display: block; color: var(--tb-gray-600); }
 .opciones-v i { font-style: normal; font-size: 22px; color: var(--tb-gray-500); }
 .pantalla > .otras:has([data-accion=inicio]) { display: flex; justify-content: center; gap: 8px; }
+/* ---- Cola de tareas, abajo a la derecha ---- */
+#cola { position: fixed; right: 16px; bottom: 16px; z-index: 6; width: min(330px, calc(100vw - 96px)); background: var(--tb-white); border: 1px solid var(--tb-gray-200); border-radius: 18px; box-shadow: 0 12px 36px rgb(0 0 0 / .3); overflow: hidden; }
+#cola-cabeza { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 0; background: var(--tb-gray-100); padding: 12px 16px; font-size: var(--t-menor); }
+#cola.plegada #cola-lista { display: none; } #cola.plegada #cola-cabeza span { transform: rotate(180deg); }
+#cola-lista { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; }
+#cola li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--tb-gray-200); font-size: var(--t-menor); }
+#cola li > i { flex: none; width: 22px; font-style: normal; font-weight: 700; text-align: center; color: var(--tb-gray-600); }
+#cola li.bien > i { color: #36a35b; } #cola li.mal > i, #cola li.ahora > i { color: var(--tb-ts-orange); }
+#cola li > div { flex: 1; min-width: 0; }
+#cola li b, #cola-quien { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#cola-quien { font-weight: 700; min-height: 0; padding: 0; text-align: left; }
+#cola small { display: block; color: var(--tb-gray-600); }
+#cola .avance { display: block; height: 4px; margin-top: 5px; border-radius: 4px; background: var(--tb-gray-200); overflow: hidden; }
+#cola .avance span { display: block; height: 100%; background: var(--tb-ts-orange); transition: width 1.2s linear; }
+#cola li.pie-cola { justify-content: center; }
+body.con-cola #app { padding-bottom: 180px; }

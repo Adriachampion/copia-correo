@@ -6,9 +6,11 @@ const DEPOSITO = '<div class="envase" id="envase" tabindex="0" role="img"><div c
 const cuenta = texto => { $('envase').dataset.tip = texto; $('envase').setAttribute('aria-label', texto); };
 const porciento = (parte, todo) => todo ? Math.min(100, Math.round(parte / todo * 100)) : 0;
 
+// deja sitio arriba y abajo para que la onda se vea también lleno o casi vacío
+const altura = parte => parte > 0 ? 6 + Math.min(1, parte) * 86 + '%' : '0';
 function niveles(queda, libera, total) {
-  $('n-libera').style.height = total ? Math.min(100, (queda + libera) / total * 100) + '%' : '0';
-  $('n-queda').style.height = total ? Math.min(100, queda / total * 100) + '%' : '0';
+  $('n-libera').style.height = altura(total ? (queda + libera) / total : 0);
+  $('n-queda').style.height = altura(total ? queda / total : 0);
 }
 
 const segundos = d => d.getTime() / 1000;
