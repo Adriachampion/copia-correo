@@ -824,7 +824,7 @@ async function buscar(id) {
   }
   pinta(`${titulo('Consultar', '', 'Lee y busca en tus copias, aunque el correo ya no esté en el buzón.')}<div class="caja"><p>Aquí podrás buscar cualquier correo de tus copias.</p><div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div></div>${listaImportados()}
     <div class="opciones-v">
-    ${opcion('data-accion="abrircopia"', 'suyo', 'Abrir una copia', 'La de otro ordenador o la que está en un NAS, sin configurar el buzón.')}
+    ${opcion('data-accion="abrircopia"', 'suyo', 'Abrir copia externa (solo lectura)', 'Consulta una copia ya creada en un NAS u otro equipo, sin configurar credenciales IMAP.')}
     ${opcion('data-accion="importar"', 'archivo', 'Abrir un archivo de correo', 'PST u OST de Outlook, MBOX o EML. El original no se toca.')}</div>`);
 }
 

@@ -211,6 +211,7 @@ function nuevo() {
         <button type="button" class="enlace" data-enlace="https://support.google.com/accounts/answer/185833?hl=es">Ver cómo se hace</button></div>
       <p class="nota" id="microsoft" hidden><b>Es una cuenta de Microsoft</b> (Outlook, Hotmail, Microsoft 365). Todavía no podemos copiarla. Escríbenos a hola@thebits.net y te ayudamos.</p>
       <label class="campo">Guardar la copia en<span class="pegado"><input type="text" id="destino" value="${esc(datos.destino)}" readonly><button type="button" class="btn claro" id="cambiar">Cambiar</button></span></label>
+      <p class="nota" id="aviso-nas" hidden><b>Recomendado: usa una carpeta compartida (NAS).</b> Guardar en local impide que otras personas consulten el archivo y puede crear copias desincronizadas entre equipos.</p>
       <p class="nota" id="nube" hidden><b>Esa carpeta se sube a OneDrive.</b> Tu correo se subiría a internet, sin protección. Si no quieres, pulsa «Cambiar».</p>
       <label class="check"><input type="checkbox" id="recordar" checked> Recordar la contraseña en este ordenador</label>
       <label class="campo">Repetir la copia sola<select id="repetir">${opcionesRepetir('no')}</select></label>
@@ -234,7 +235,13 @@ function nuevo() {
   $('sugerido').onclick = () => { $('servidor').value = borrador.servidor = $('sugerido').dataset.servidor; $('servidor').oninput(); };
   const hora = () => $('c-hora').hidden = $('repetir').value === 'no';
   $('repetir').onchange = hora; hora();
-  const nube = async () => { const si = await api.en_la_nube($('destino').value); if ($('nube')) $('nube').hidden = !si; };
+  const nube = async () => {
+    const ruta = ($('destino').value || '').trim();
+    const si = await api.en_la_nube(ruta);
+    if ($('nube')) $('nube').hidden = !si;
+    if ($('aviso-nas')) $('aviso-nas').hidden = !ruta || ruta.startsWith('\\\\') || si;
+  };
+  nube();
   $('cambiar').onclick = async () => { const c = await api.elegir_carpeta($('destino').value); if (c) { $('destino').value = borrador.destino = c; nube(); } };
   let enviando = false;
   const microsoft = () => $('crear').disabled = enviando || (!$('microsoft').hidden && !$('servidor').value.trim());
