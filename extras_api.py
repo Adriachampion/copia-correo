@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -458,11 +459,13 @@ class Extras:
                                   "copias": 0, "segunda": 0, "buzones": []}
             return discos[nombre]
 
-        for b in bz.cargar():
+        def medir(b):
             carpeta = bz.carpeta_de(b)
-            if not carpeta.is_dir():
-                continue
-            ocupa = extras.pesa(larga(carpeta))
+            return (b, carpeta, extras.pesa(larga(carpeta))) if carpeta.is_dir() else None
+
+        with ThreadPoolExecutor(8) as hilos:  # varios a la vez: en un NAS lo lento es esperar
+            medidos = list(hilos.map(medir, bz.cargar()))
+        for b, carpeta, ocupa in filter(None, medidos):
             d = disco(carpeta)
             d["copias"] += ocupa
             d["buzones"].append({"id": b["id"], "correo": b.get("nombre") or b["correo"], "bytes": ocupa})

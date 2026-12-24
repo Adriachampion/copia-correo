@@ -3,7 +3,7 @@
 Es la única parte de la app que borra algo del servidor. Reglas:
 - solo se borra lo que el usuario vio contado al confirmar, y que sigue pasando el filtro;
 - justo antes, cada archivo de la copia se lee, se compara con su huella y se fuerza
-  al disco; si el servidor dice otro tamaño o fecha, se vuelve a bajar y se compara;
+  al disco, y cada correo se vuelve a bajar entero: tiene que ser idéntico;
 - solo «UID EXPUNGE» de esos correos. Sin UIDPLUS no se borra; nunca EXPUNGE ni CLOSE;
 - antes de borrar se anota en liberados.jsonl, para poder devolverlos;
 - nunca se borran carpetas, y ningún fallo se reintenta a ciegas."""
@@ -207,7 +207,7 @@ def _quedan(buzon, uids):
     return ahora & set(uids)
 
 
-def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas):
+def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas, parar=None):
     """(uid, clave, ficha) de lo que se puede borrar, y cuántos se dejan por dudas."""
     indice = cc.leer_indice(carpeta)
     with (carpeta / "indice.jsonl").open("rb+") as archivo:
@@ -230,30 +230,26 @@ def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas):
         if pasa(f, momento, "\\seen" in flags, "\\flagged" in flags, ficha["bytes"],
                 de.get(clave, "")):
             candidatos.append((uid, clave, ficha, ahora))
-    huellas = cc.huellas_por_uid(buzon, [c[0] for c in candidatos])
     with ThreadPoolExecutor(16) as hilos:
         sanos = list(hilos.map(lambda c: _asegurar(carpeta, c[2]), candidatos))
     seguros, dudosos = [], 0
     marcas = _leer_json(carpeta / "marcas.json", {})
     marcas.update({clave: ahora["flags"] for _, clave, _, ahora in candidatos})
     cc.escribir_json(carpeta / "marcas.json", marcas)  # las de ahora, para devolverlos igual
-    for (uid, clave, ficha, ahora), sano in zip(candidatos, sanos):
-        if sano:  # que sea el mismo correo, no otro con el mismo número
-            cuerpo_copia = (carpeta / f"{clave}.eml").read_bytes()
-            mia = cc.huella_mensaje(cuerpo_copia, len(cuerpo_copia), ficha["fecha"])
-            suya = huellas.get(uid, (None,))[0]
-            if len(mia) == 3:
-                sano = mia == suya
-            else:  # sin Message-ID no hay otra forma de saber que es el mismo
-                entero = buzon.mensaje(uid)
-                sano = entero is not None and hashlib.sha256(entero).hexdigest() == ficha["sha256"]
-        # una copia más corta de lo que declara el servidor puede estar cortada
-        if sano and (ahora["tamano"] or 0) > ficha["bytes"]:
-            sano = False
-        if sano and (ahora["tamano"] != ficha["bytes"]
-                     or cc.instante(ahora["fecha"]) != cc.instante(str(ficha["fecha"]))):
-            cuerpo = buzon.mensaje(uid)  # no cuadra: se compara el contenido entero
-            sano = cuerpo is not None and hashlib.sha256(cuerpo).hexdigest() == ficha["sha256"]
+    # y antes de borrar se baja cada uno entero: tiene que ser, byte a byte, el de la copia.
+    # Una copia más corta de lo que declara el servidor puede estar cortada.
+    dignos = [c for c, sano in zip(candidatos, sanos)
+              if sano and (c[3]["tamano"] or 0) <= c[2]["bytes"]]
+    iguales = set()
+    for grupo in cc.lotes([c[0] for c in dignos], fichas):
+        if parar and parar():
+            return [], 0
+        cuerpos = buzon.lote(grupo)
+        clave_de = {u: f"{validez}-{u}" for u in grupo}
+        iguales |= {u for u in grupo if u in cuerpos
+                    and hashlib.sha256(cuerpos[u]).hexdigest() == indice[clave_de[u]].get("sha256")}
+    for uid, clave, ficha, _ in candidatos:
+        sano = uid in iguales
         # quién lo manda se vuelve a mirar en el propio correo, no en lo anotado
         if sano and f["remitente"]:
             mio = buscar._o_nada(carpeta / f"{clave}.eml") or {}
@@ -394,7 +390,10 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
             _repasar(buzon, carpeta, imap, validez, presentes)
             validez, presentes = buzon.examinar(imap)
             seguros, dudosos = _seguros(buzon, carpeta, claves[directorio], f, validez,
-                                        presentes, vistas)
+                                        presentes, vistas, parar)
+            if parar and parar():
+                balance["parado"] = True
+                break
             balance["dudosos"] += dudosos
             if not seguros:
                 continue

@@ -98,6 +98,24 @@ if __name__ == "__main__":
     unittest.main()
 
 
+    def test_si_otra_conexion_ve_otra_numeracion_no_se_guarda_con_los_numeros_viejos(self):
+        class Otra:
+            validez = 99
+
+            def lote(self, grupo):
+                raise AssertionError("no debe pedir nada")
+
+        class Equipo(cc.Equipo):
+            def sesion(self, carpeta):
+                return Otra()
+
+        buzon = self.sesion()
+        buzon.examinar("INBOX")
+        equipo = Equipo(buzon)
+        with self.assertRaises(RuntimeError):
+            list(cc.descargar(equipo, "INBOX", [1], {}))
+
+
 class Filtros(Con):
     def test_por_anio_y_con_adjuntos(self):
         con = (b'Date: Fri, 5 Jan 2024 10:00:00 +0100\r\nSubject: con\r\nContent-Type: multipart/mixed; boundary="x"\r\n\r\n'

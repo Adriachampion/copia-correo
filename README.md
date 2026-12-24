@@ -27,7 +27,7 @@ Descarga la última versión, comprueba su SHA-256 e instala solo para tu usuari
 | | |
 |---|---|
 | ![Añadir un buzón](docs/capturas/alta.png) | **Copia** todas las carpetas a archivos `.eml`, que abren Outlook o Thunderbird. Una vez o cada día, semana o mes. |
-| ![Buscar en la copia](docs/capturas/buscar.png) | **Busca** en la copia por persona, dirección, asunto o texto, con filtros por año, adjuntos y borrados. |
+| ![Buscar en la copia](docs/capturas/buscar.png) | **Consulta** todas tus copias a la vez: por persona, dirección, asunto o texto, con filtros por buzón, año, adjuntos y borrados. O explóralas carpeta a carpeta. |
 | ![Confirmar antes de recuperar](docs/capturas/restaurar.png) | **Recupera** todo, una carpeta o un solo correo. No borra ni duplica. |
 
 - **Buzones de un vistazo**: estado de cada uno, sus últimas semanas y aviso si dos son el mismo (un alias y su dirección).

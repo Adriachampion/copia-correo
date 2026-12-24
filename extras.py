@@ -122,14 +122,24 @@ def espejo(origen, destino, parar=None):
 
 # --- sitio que ocupa y mudanza ------------------------------------------------
 def pesa(carpeta):
-    """Bytes que ocupa una carpeta con todo lo de dentro."""
-    total = 0
-    for raiz, _, nombres in os.walk(carpeta):
-        for nombre in nombres:
-            try:
-                total += os.stat(os.path.join(raiz, nombre)).st_size
-            except OSError:
-                pass
+    """Bytes que ocupa una carpeta con todo lo de dentro.
+
+    Con scandir: en Windows el tamaño viene con el listado. Preguntar archivo
+    a archivo es un viaje por cada correo, y en un NAS se hace eterno."""
+    total, pendientes = 0, [carpeta]
+    while pendientes:
+        try:
+            with os.scandir(pendientes.pop()) as entradas:
+                for entrada in entradas:
+                    try:
+                        if entrada.is_dir(follow_symlinks=False):
+                            pendientes.append(entrada.path)
+                        else:
+                            total += entrada.stat().st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 

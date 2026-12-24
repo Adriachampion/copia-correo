@@ -441,11 +441,15 @@ def descargar(equipo, carpeta, uids, fichas):
     def traer(grupo):
         try:
             sesion = equipo.sesion(carpeta)
-            cuerpos = sesion.lote(grupo)
+            # otra numeración: esos números ya son de otros correos
+            renumerada = sesion.validez != equipo.buzon.validez
+            cuerpos = None if renumerada else sesion.lote(grupo)
         except Cancelado:
             raise
         except (RuntimeError, imaplib.IMAP4.error, *CORTES):
             return grupo, None  # el servidor no admite más sesiones o el lote falla
+        if renumerada:
+            raise RuntimeError("la carpeta cambió en el servidor durante la copia")
         return grupo, cuerpos
 
     grupos = list(lotes(uids, fichas))
@@ -940,6 +944,8 @@ def verificar(destino, completa=False, parar=None):
         except (OSError, ValueError):
             problemas.append(f"{carpeta.name}: la lista de correos está dañada")
             presentes = []
+        if not (carpeta / "indice.jsonl").is_file() and any(carpeta.glob("*.eml")):
+            problemas.append(f"{carpeta.name}: falta la lista de sus correos (indice.jsonl)")
         sin_anotar = sum(1 for k in presentes if k not in indice)
         if sin_anotar:
             problemas.append(f"{carpeta.name}: faltan {sin_anotar} correos en el índice")

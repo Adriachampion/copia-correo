@@ -135,6 +135,25 @@ class Liberar(base.Pruebas):
         self.assertEqual(1, self.liberar(self.filtro())["dudosos"])
         self.assertIn(1, self.quedan())
 
+    def test_no_borra_si_solo_cambia_el_texto(self):
+        cuerpo, flags, fecha = self.origen.carpetas["INBOX"][0]
+        otro = cuerpo.replace(b"cuerpo", b"CUERPO")  # misma cabecera, tamaño y fecha
+        self.assertNotEqual(cuerpo, otro)
+        self.origen.carpetas["INBOX"][0] = (otro, flags, fecha)
+        self.assertEqual(1, self.liberar(self.filtro())["dudosos"])
+        self.assertIn(1, self.quedan())
+
+    def test_parar_mientras_se_comprueba_no_borra(self):
+        veces = []
+
+        def parar():
+            veces.append(1)
+            return len(veces) > 1  # deja entrar en la carpeta y para al comprobar
+
+        balance = self.liberar(self.filtro(carpetas=[self.dirs["Entrada"]]), parar=parar)
+        self.assertEqual((0, True, 0), (balance["borrados"], balance["parado"], balance["dudosos"]))
+        self.assertEqual([1, 2, 3, 4, 5], self.quedan())
+
     def test_restaurar_por_carpeta_y_fechas(self):
         nuevo = self.servidor({"INBOX": []})
         resultado = cc.restaurar_buzon(self.buzon(nuevo), self.destino, aviso=lambda t: None,

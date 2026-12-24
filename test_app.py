@@ -186,6 +186,21 @@ class Aplicacion(unittest.TestCase):
         self.assertEqual("bien", bz.buscar(ident)["ultima"]["estado"])
         self.assertNotIn('"clave":', (self.tmp / "datos" / "buzones.json").read_text())
 
+    def test_consultar_busca_en_todos_los_buzones_a_la_vez(self):
+        ids = [self.alta(), self.alta(correo="info@empresa.com")]
+        for ident in ids:
+            self.api.copiar(ident)
+            self.esperar()
+        todo = self.api.buscar_todo({})
+        self.assertEqual((4, []), (todo["total"], todo["faltan"]))
+        self.assertEqual(set(ids), {c["id"] for c in todo["correos"]})
+        fechas = [c["fecha"] for c in todo["correos"]]
+        self.assertEqual(sorted(fechas, reverse=True), fechas)
+        uno = self.api.buscar_todo({"id": ids[0], "limite": 1})
+        self.assertEqual((2, [ids[0]]), (uno["total"], [c["id"] for c in uno["correos"]]))
+        shutil.rmtree(bz.carpeta_de(bz.buscar(ids[1])))
+        self.assertEqual(["info@empresa.com"], self.api.buscar_todo({})["faltan"])
+
     def test_sin_recordar_la_pide_al_volver_a_abrir(self):
         ident = self.alta(recordar=False)
         otra = app_api.Api(conexion=self.conectar)

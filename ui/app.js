@@ -16,6 +16,34 @@ function senas(e) {
   return d.length ? e.localName + d.map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : '';
 }
 
+// La pastilla que se desliza bajo la opción elegida. Recuerda dónde estaba cada
+// selector, para moverse aunque la pantalla se haya pintado de nuevo.
+const dondeEstaba = new Map();
+function deslizadores() {
+  for (const grupo of document.querySelectorAll('.elige, .fichas')) {
+    const clave = [...grupo.querySelectorAll('button')].map(b => b.textContent.replace(/[\d\s()]+/g, '')).join('|');
+    const elegido = grupo.querySelector('button[aria-pressed=true]');
+    let pastilla = grupo.querySelector(':scope > .deslizador');
+    if (!elegido || !elegido.offsetWidth) { pastilla?.remove(); grupo.classList.remove('con-deslizador'); continue; }
+    const sitio = [elegido.offsetLeft, elegido.offsetTop, elegido.offsetWidth, elegido.offsetHeight];
+    const poner = ([x, y, w, h]) => Object.assign(pastilla.style, {transform: `translate(${x}px, ${y}px)`, width: w + 'px', height: h + 'px'});
+    if (!pastilla) {
+      pastilla = document.createElement('i');
+      pastilla.className = 'deslizador';
+      pastilla.setAttribute('aria-hidden', 'true');
+      grupo.append(pastilla);
+      poner(dondeEstaba.get(clave) || sitio);
+      pastilla.offsetWidth; // que el punto de partida cuente antes de moverse
+    }
+    grupo.classList.add('con-deslizador');
+    pastilla.classList.add('mueve');
+    poner(sitio);
+    dondeEstaba.set(clave, sitio);
+  }
+}
+new MutationObserver(deslizadores).observe(document.getElementById('app'), {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed']});
+addEventListener('resize', deslizadores);
+
 function pinta(html, quieto, ancha) {
   const foco = senas(document.activeElement);
   const mismo = quieto || /\[data-(ver|tipo|tema)=|^#(agrupa|act-b)$/.test(foco);
@@ -24,7 +52,8 @@ function pinta(html, quieto, ancha) {
   $('tip').hidden = true;
   const arriba = quieto ? app.scrollTop : 0;
   document.body.classList.remove('en-visor');
-  app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}">${html}</div>`;
+  // al repintar lo que ya estaba a la vista, nada vuelve a «entrar»
+  app.innerHTML = `<div class="pantalla${ancha ? ' ancha' : ''}${mismo ? ' quieta-p' : ''}">${html}</div>`;
   document.body.classList.toggle('con-pie', !!app.querySelector('.portada') || ['ajustes', 'ayuda'].includes(vuelta.vista));
   app.scrollTop = arriba;
   // «Volver» va en la línea del título, sin una franja propia
@@ -699,32 +728,48 @@ async function abrirCopia() {
 async function explorar(id) {
   datos = await api.inicio();
   const archivo = (datos.importados || []).find(x => x.id === id);
-  const b = (copiaAbierta && copiaAbierta.id === id ? copiaAbierta : null) || archivo || datos.buzones.find(x => x.id === id);
+  const copias = [...datos.buzones, ...(datos.importados || []).filter(x => x.esta)];
+  const todo = id === '*';  // buscar en todos a la vez; si no, se explora uno
+  const b = todo ? {id} : (copiaAbierta && copiaAbierta.id === id ? copiaAbierta : null) || archivo || datos.buzones.find(x => x.id === id);
   if (!b) return inicio();
   seccion('buscar');
-  if (!hallazgo || hallazgo.id !== id) hallazgo = {id, texto: '', dir: '', borrados: false, adjuntos: false, anio: 0, plegadas: new Set(), dentro: false, ver: 100, abierto: '', marcados: new Set()};
+  if (!hallazgo || hallazgo.id !== id) hallazgo = {id, texto: '', dir: '', buzon: '', borrados: false, adjuntos: false, anio: 0, plegadas: new Set(), dentro: false, ver: 100, abierto: '', marcados: new Set()};
   const h = hallazgo;
-  if (vuelta.vista !== 'explorar') h.desde = vuelta;
-  vuelta = h.desde || {vista: 'inicio'};
-  pinta(`${VOLVER}<div class="v-barra">
-      <h1>${esc(b.correo)}</h1>
-      <input type="search" id="texto" value="${esc(h.texto)}" placeholder="Buscar persona, dirección o asunto" aria-label="Buscar" autocomplete="off" spellcheck="false">
+  if (todo) vuelta = {vista: 'buscar'};
+  else {
+    if (vuelta.vista !== 'explorar') h.desde = vuelta;
+    vuelta = h.desde || {vista: 'inicio'};
+  }
+  const cambiable = !enVentana && copias.includes(b) || todo;  // una copia abierta de fuera no cambia de modo
+  const laterales = !todo && cambiable && preferencias.explorador && copias.length > 1;
+  // las marcas dicen de qué buzón son y siguen al cambiar de vista
+  const cual = m => (m.id || b.id) + '|' + m.dir + '/' + m.clave;
+  const copia = i => i === b.id && !todo ? b : copias.find(x => x.id === i);
+  // una copia quitada no deja marcas ni filtro sueltos
+  for (const x of h.marcados) if (!copia(x.split('|')[0])) h.marcados.delete(x);
+  if (!copias.some(c => c.id === h.buzon)) h.buzon = '';
+  pinta(`${todo || vuelta.vista === 'buscar' ? '' : VOLVER}<div class="v-barra${todo ? ' todo' : ''}">
+      <h1>${todo ? 'Consultar' : esc(b.correo)}</h1>
+      <input type="search" id="texto" value="${esc(h.texto)}" placeholder="${todo ? 'Buscar en todas tus copias: persona, dirección o asunto' : 'Buscar persona, dirección o asunto'}" aria-label="Buscar" autocomplete="off" spellcheck="false">
       <button type="button" class="icono" id="v-mas" aria-label="Exportar y abrir otras copias" data-tip="Exportar y abrir otras copias">⋯</button>
       <button type="button" class="icono" id="otra-ventana" data-tip="Abrir en otra ventana" aria-label="Abrir en otra ventana"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/></svg></button>
       <div class="v-filtros" role="group" aria-label="Filtros">
+      ${todo && copias.length > 1 ? `<select id="buzon-f" aria-label="Buzón"><option value="">Todos los buzones</option>${copias.map(x => `<option value="${esc(x.id)}" ${x.id === h.buzon ? 'selected' : ''}>${esc(x.correo)}</option>`).join('')}</select>` : ''}
       <label class="chip" data-tip="Tarda más: abre cada correo"><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}><span>En el texto</span></label>
       <label class="chip" data-tip="Los que en la última copia ya no estaban en el buzón, se borraran desde donde fuera"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}><span>Solo borrados</span></label>
       <select id="anio-f" aria-label="Año" class="f-anio"><option value="">Cualquier fecha</option></select>
       <label class="chip"><input type="checkbox" id="con-adjunto" ${h.adjuntos ? 'checked' : ''}><span>Con adjuntos</span></label>
+      ${cambiable ? `<label class="chip modo" data-tip="Ver los buzones y sus carpetas a la izquierda"><input type="checkbox" id="explorador" ${todo ? '' : 'checked'}><span>Modo explorador</span></label>` : ''}
       </div>
     </div>
-    <div class="visor">
+    <div class="visor${todo ? ' todo' : ''}">
       <div class="tarjeta lateral">
+        ${laterales ? `<nav class="arbol buzones-v" aria-label="Buzones">${copias.map(x => `<button type="button" data-copia="${esc(x.id)}" data-tip="${esc(x.correo)}" ${x.id === id ? 'aria-current="true"' : ''}><span>${esc(x.correo)}</span></button>`).join('')}</nav>` : ''}
         <nav class="arbol" id="arbol" aria-label="Carpetas"></nav>
         <div id="v-otros" hidden>
-        <button type="button" class="enlace" id="mbox" data-tip="Un archivo por carpeta, para Thunderbird y otros programas">Exportar a MBOX</button>
+        ${todo ? '' : '<button type="button" class="enlace" id="mbox" data-tip="Un archivo por carpeta, para Thunderbird y otros programas">Exportar a MBOX</button>'}
         <button type="button" class="enlace" data-accion="abrircopia" data-tip="Una copia hecha en otro ordenador o guardada en un NAS">Abrir otra copia</button>
-        <button type="button" class="enlace" data-accion="abrirarchivo" data-tip="Outlook (PST u OST), MBOX o EML. Cierra Outlook antes">Abrir un archivo</button>
+        <button type="button" class="enlace" data-accion="importar" data-tip="Outlook (PST u OST), MBOX o EML">Abrir un archivo</button>
         </div>
         <p class="quieta" id="mbox-estado" role="status"></p>
       </div>
@@ -734,7 +779,7 @@ async function explorar(id) {
         <ul class="correos" id="correos"></ul>
         <button class="btn claro ancho" id="mas" hidden>Ver más</button>
         <p class="error" id="fallo" role="alert" hidden></p>
-        <div class="barra" id="barra" hidden><span id="marcados"></span><button class="btn naranja" id="recuperar">Recuperar</button></div>
+        <div class="barra" id="barra" hidden><span id="marcados"></span><button type="button" class="enlace" id="desmarcar">Desmarcar todo</button><button class="btn naranja" id="recuperar">Recuperar</button></div>
       </section>
       <section class="tarjeta lectura" id="lectura">
         <div id="l-correo" hidden>
@@ -752,7 +797,19 @@ async function explorar(id) {
     </div>`);
   app.querySelector('.pantalla').classList.add('visor-p');
   document.body.classList.add('en-visor');
-  $('otra-ventana').hidden = enVentana;
+  $('otra-ventana').hidden = enVentana || todo;
+  const pasaA = destino => {  // lo escrito, los filtros y lo marcado van contigo
+    hallazgo = {...h, id: destino, dir: '', abierto: '', ver: 100, plegadas: new Set()};
+    vuelta = {vista: 'buscar'};
+    explorar(destino);
+  };
+  if ($('explorador')) $('explorador').onchange = async () => {
+    const si = $('explorador').checked, destino = si ? h.buzon || copias[0].id : '*';
+    await guardaPreferencias({explorador: si});
+    pasaA(destino);
+  };
+  for (const x of app.querySelectorAll('[data-copia]')) x.onclick = () => pasaA(x.dataset.copia);
+  if ($('buzon-f')) $('buzon-f').onchange = () => { h.buzon = $('buzon-f').value; h.ver = 100; busca(); };
   $('v-mas').onclick = () => {
     const r = $('v-mas').getBoundingClientRect();
     menu(r.right - 220, r.bottom + 4, [...$('v-otros').querySelectorAll('button')].filter(x => getComputedStyle(x).display !== 'none').map(x => [x.textContent, () => x.click()]));
@@ -762,29 +819,35 @@ async function explorar(id) {
     if (r.error) error($('fallo'), r.error);
   };
   let turno = 0, espera, vistos = [];
+  const deQuien = () => new Set([...h.marcados].map(x => x.split('|')[0]));
   const barra = () => {
+    const de = [...deQuien()], varios = de.length > 1;
+    const aLaVista = new Set(vistos.map(cual)), ocultos = [...h.marcados].filter(x => !aLaVista.has(x)).length;
     $('barra').hidden = !h.marcados.size;
-    $('marcados').textContent = plural(h.marcados.size, 'correo marcado', 'correos marcados');
+    $('marcados').textContent = plural(h.marcados.size, 'correo marcado', 'correos marcados')
+      + (varios ? ' de varios buzones. Recupéralos de un buzón cada vez' : de.length && de[0] !== b.id ? ` de ${copia(de[0]).correo}` : '')
+      + (ocultos ? ` · ${miles(ocultos)} no ${ocultos === 1 ? 'está' : 'están'} en la lista` : '');
+    $('recuperar').disabled = varios;
   };
-  const restaurarEstos = (solo, cuantos) => restaurarDe(b, solo, cuantos);
+  const restaurarEstos = (solo, cuantos, de = copia([...deQuien()][0])) => restaurarDe(de, solo, cuantos);
   const senalar = () => {
     for (const fila of $('correos').querySelectorAll('.fila-c')) {
       const m = vistos[fila.dataset.i];
-      fila.toggleAttribute('aria-current', m.dir + '/' + m.clave === h.abierto);
+      fila.toggleAttribute('aria-current', cual(m) === h.abierto);
     }
   };
   let arribaLista = 0;
   const abrir = async i => {
     const m = vistos[i = +i];
     if (!app.querySelector('.visor.leyendo')) arribaLista = app.querySelector('.lista-c').scrollTop;
-    h.abierto = m.dir + '/' + m.clave;
+    h.abierto = cual(m);
     senalar();
     $('l-donde').textContent = `${miles(i + 1)} de ${miles(vistos.length)}`;
     $('l-antes').disabled = !i;
     $('l-despues').disabled = i === vistos.length - 1;
     $('l-antes').onclick = () => abrir(i - 1);
     $('l-despues').onclick = () => abrir(i + 1);
-    await abrirCorreo(b, m);
+    await abrirCorreo(todo ? copia(m.id) : b, m);
   };
   const cerrar = () => {
     app.querySelector('.visor').classList.remove('leyendo');
@@ -825,29 +888,33 @@ async function explorar(id) {
     }
     $('mbox').textContent = h.dir ? 'Exportar carpeta' : 'Exportar todo';
   };
+  const lista = $('correos');
   const busca = async () => {
+    if ($('correos') !== lista) return;
     const mio = ++turno;
-    const r = await api.buscar({carpeta: b.carpeta, texto: h.texto, dir: h.dir, borrados: h.borrados, dentro: h.dentro && !!h.texto, limite: h.ver, adjuntos: h.adjuntos, anio: h.anio});
-    if (mio !== turno || !$('correos')) return;
+    const filtros = {texto: h.texto, borrados: h.borrados, dentro: h.dentro && !!h.texto, limite: h.ver, adjuntos: h.adjuntos, anio: h.anio};
+    const r = await (todo ? api.buscar_todo({...filtros, id: h.buzon}) : api.buscar({...filtros, carpeta: b.carpeta, dir: h.dir}));
+    if (mio !== turno || $('correos') !== lista) return;
     if (r.error) { $('cuantos').textContent = ''; return error($('fallo'), r.error); }
     vistos = r.correos;
-    arbol(r.carpetas);
+    if (!todo) arbol(r.carpetas);
     const anios = [...new Set([...(r.anios || []), ...(h.anio ? [h.anio] : [])])].sort((x, y) => y - x);
     $('anio-f').innerHTML = '<option value="">Cualquier fecha</option>' + anios.map(a => `<option value="${a}">${a}</option>`).join('');
     $('anio-f').value = h.anio || '';
     $('cuantos').textContent = !r.total ? (h.texto || h.adjuntos || h.anio ? 'No hay nada con esos filtros.' : 'Aquí no hay correos.') : r.total > r.correos.length
       ? `${miles(r.total)} correos, los más recientes primero.` : plural(r.total, 'correo', 'correos');
+    if (r.faltan && r.faltan.length) $('cuantos').textContent += ` Sin mirar: ${r.faltan.join(', ')}. ¿Está conectado el disco?`;
     $('mas').hidden = r.total <= r.correos.length;
-    const c = r.carpetas.find(x => x.id === h.dir);
+    const c = !todo && r.carpetas.find(x => x.id === h.dir);
     $('entera').hidden = !c || !c.n || !!h.texto || h.borrados || h.adjuntos || !!h.anio;
-    if (c) { $('entera').textContent = `Recuperar la carpeta entera (${miles(c.n)})`; $('entera').onclick = () => restaurarEstos([{dir: c.id}], c.n); }
+    if (c) { $('entera').textContent = `Recuperar la carpeta entera (${miles(c.n)})`; $('entera').onclick = () => restaurarEstos([{dir: c.id}], c.n, b); }
     $('correos').innerHTML = r.correos.map((m, i) => `<li data-i="${i}">
-      <input type="checkbox" data-i="${i}" ${h.marcados.has(m.dir + '/' + m.clave) ? 'checked' : ''} aria-label="Marcar ${esc(m.asunto)}">
+      <input type="checkbox" data-i="${i}" ${h.marcados.has(cual(m)) ? 'checked' : ''} aria-label="Marcar ${esc(m.asunto)}">
       <button type="button" class="fila-c" data-i="${i}"><b>${esc(soloNombre(m.de) || '(sin remitente)')}</b>
-      <span class="que">${h.dir ? '' : `<small>${esc(carpetaLlana(m.carpeta))}</small>`}${m.borrado ? '<em>borrado</em>' : ''}<span class="asunto">${esc(m.asunto || '(sin asunto)')}</span></span>
+      <span class="que">${todo ? `<small>${esc(m.buzon)}</small>` : ''}${h.dir ? '' : `<small>${esc(carpetaLlana(m.carpeta))}</small>`}${m.borrado ? '<em>borrado</em>' : ''}<span class="asunto">${esc(m.asunto || '(sin asunto)')}</span></span>
       <time>${esc(fechaCorta(m.fecha))}</time></button></li>`).join('');
     for (const casilla of $('correos').querySelectorAll('input')) casilla.onchange = () => {
-      const m = vistos[casilla.dataset.i], clave = m.dir + '/' + m.clave;
+      const m = vistos[casilla.dataset.i], clave = cual(m);
       casilla.checked ? h.marcados.add(clave) : h.marcados.delete(clave);
       barra();
     };
@@ -861,6 +928,7 @@ async function explorar(id) {
       };
     }
     senalar();
+    barra();
   };
   const escribir = () => { h.texto = $('texto').value; h.ver = 100; clearTimeout(espera); espera = setTimeout(busca, h.dentro ? 700 : 250); };
   $('texto').oninput = escribir;
@@ -869,7 +937,7 @@ async function explorar(id) {
   $('con-adjunto').onchange = () => { h.adjuntos = $('con-adjunto').checked; h.ver = 100; busca(); };
   $('anio-f').onchange = () => { h.anio = Number($('anio-f').value); h.ver = 100; busca(); };
   $('mas').onclick = () => { h.ver += 200; busca(); };
-  $('mbox').onclick = async () => {
+  if ($('mbox')) $('mbox').onclick = async () => {
     const estado = $('mbox-estado');
     $('mbox').disabled = true;
     estado.textContent = '';
@@ -882,9 +950,15 @@ async function explorar(id) {
     $('mbox').disabled = false;
     estado.textContent = r.error || (r.destino ? `${plural(r.correos, 'correo', 'correos')} en ${plural(r.archivos, 'archivo', 'archivos')}, en ${r.destino}.${r.fallos ? ` ${miles(r.fallos)} no se han podido leer.` : ''}` : '');
   };
-  $('recuperar').onclick = () => restaurarEstos([...h.marcados].map(x => { const [dir, clave] = x.split('/'); return {dir, clave}; }), h.marcados.size);
+  $('desmarcar').onclick = () => {
+    h.marcados.clear();
+    for (const casilla of $('correos').querySelectorAll('input')) casilla.checked = false;
+    barra();
+  };
+  $('recuperar').onclick = () => restaurarEstos([...h.marcados].map(x => { const [dir, clave] = x.slice(x.indexOf('|') + 1).split('/'); return {dir, clave}; }), h.marcados.size);
   barra();
   busca();
+  if (todo) $('texto').focus({preventScroll: true});
 }
 
 // los nombres que pone el servidor, como los diría cualquiera
@@ -909,7 +983,7 @@ const anchaLectura = () => !!$('l-correo');
 // de un archivo importado no se sabe el buzón: se restaura como «otra copia»
 async function restaurarDe(b, solo, cuantos) {
   if (enVentana) return api.recuperar_en_principal({carpeta: b.carpeta, correo: b.correo, solo, cuantos});
-  vuelta = {vista: 'explorar', id: b.id};
+  vuelta = {vista: 'explorar', id: hallazgo && $('correos') ? hallazgo.id : b.id};
   const suya = datos.buzones.includes(b);
   const otra = suya ? null : await api.mirar_copia(b.carpeta);
   restaurar(null, {origen: suya ? b.id : 'otra', correo: suya ? b.correo : '', clave: '', que: 'todo', servidor: '', otra, solo, cuantos});
@@ -1014,6 +1088,7 @@ document.addEventListener('click', async e => {
   else if (accion === 'atras-importar') ir(antesDeImportar);
   else if (accion === 'buzones') buzones(false, b.dataset.filtro || '');
   else if (accion === 'actividad') actividad();
+  else if (accion === 'ajustes') ajustesPrograma();
   else if (accion === 'nuevo') nuevo();
   else if (accion === 'varias') varias(false);
   else if (accion === 'varias-restaurar') varias(true);
@@ -1024,7 +1099,7 @@ document.addEventListener('click', async e => {
     if (r.error) ficha(intento.devolver, r.error); else trabajo();
   } else if (accion === 'reintentar') restaurar(null, intento || undefined);
   else if (accion === 'liberar') { b.disabled = true; liberarEspacio(id); }
-  else if (accion === 'buscar') explorar(id);
+  else if (accion === 'buscar') id ? explorar(id) : buscar();
   else if (accion === 'abrircopia') abrirCopia();
   else if (accion === 'abrirarchivo') abrirArchivo();
   else if (accion === 'importar') importarCorreo();

@@ -96,6 +96,7 @@ const dibujo = trazos => `<svg viewBox="0 0 24 24" width="24" height="24" fill="
 const REPETIR = '<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>';
 const DIBUJOS = {
   suyo: '<path d="M4 6h16v12H4Z"/><path d="m4 7 8 6 8-6"/>',
+  lupa: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
   otra: '<path d="M3 7h11v10H3Z"/><path d="m3 8 5.500 4L14 8M17 9l4 3-4 3M21 12h-6"/>',
   archivo: '<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4M12 11v6m-3-3 3 3 3-3"/>',
   varias: '<path d="M7 9h13v10H7Z"/><path d="m7 10 6.500 4.500L20 10M4 15V5h13"/>',
@@ -138,10 +139,26 @@ const detalle = (b, p) => [p.detalle || p.que, `Última copia correcta: ${fecha(
 const gemeloDe = b => (b.gemelo && !b.archivado && !preferencias.ocultos.includes(b.id + ':gemelo')
   && datos.buzones.find(x => x.id === b.gemelo && !x.archivado)) || null;
 
-function etiquetas(b) {
+const SOBRE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3Z"/><path d="m3 7 9 7 9-7"/></svg>';
+
+// cómo está la copia y cuánto hay, de un vistazo; el resto, al pasar por encima
+function pildoras(b) {
+  const p = problema(b), n = (b.guardados || 0) + (b.liberados || 0);
+  const pildora = (clase, dentro, ayuda) => `<span class="pildora ${clase}" data-tip="${esc(ayuda)}" tabindex="0">${dentro}</span>`;
+  const ultima = `Última copia correcta: ${fecha(b.ultima_correcta)}`;
+  const estado = b.copiando ? pildora('marcha', 'Copiando…', 'Se está copiando ahora')
+    : b.archivado ? pildora('', 'Archivado', `Archivado el ${dia_(b.archivado)}`)
+    : p ? pildora('mal', esc(p.corto), `${p.que}\n${ultima}`)
+    : pildora('bien', `✓ ${esc(fecha(b.ultima_correcta))}`, `${ultima}\n${b.repetir === 'no' ? 'No se repite sola' : CADA[b.repetir]}`);
+  const lleva = [plural(n, 'correo guardado', 'correos guardados'), pesa(b.bytes),
+    b.contactos ? plural(b.contactos, 'contacto', 'contactos') : '', lleno(b) == null ? '' : `Buzón ${lleno(b)}% lleno`].filter(Boolean);
+  return estado + pildora('', SOBRE + miles(n), lleva.join('\n'));
+}
+
+function etiquetas(b, sinProblema) {
   const p = problema(b), e = (clase, texto, ayuda) => `<span class="etiqueta ${clase}"${ayuda ? ` data-tip="${esc(ayuda)}" tabindex="0"` : ''}>${esc(texto)}</span>`;
   const repetida = datos.buzones.filter(x => x.correo === b.correo).length > 1;
-  return `<div class="etiquetas">${p ? e('mal', p.corto, detalle(b, p)) : ''}${b.archivado ? e('', 'Archivado') : ''}${(b.etiquetas || []).map(chip).join('')}${e('', b.proveedor || b.servidor, b.servidor)}
+  return `<div class="etiquetas">${p && !sinProblema ? e('mal', p.corto, detalle(b, p)) : ''}${b.archivado && !sinProblema ? e('', 'Archivado') : ''}${(b.etiquetas || []).map(chip).join('')}${e('', b.proveedor || b.servidor, b.servidor)}
     ${lleno(b) > 75 ? e('aviso-e', `Lleno ${lleno(b)}%`) : ''}${repetida ? e('aviso-e', 'En 2 servidores') : ''}${gemeloDe(b) ? e('aviso-e', 'Repetido', 'Es el mismo buzón que ' + gemeloDe(b).correo) : ''}${b.repetir === 'no' && !b.archivado && !preferencias.ocultos.includes(b.id + ':repite') ? e('aviso-e', 'No se repite') : ''}</div>`;
 }
 
@@ -173,38 +190,49 @@ function portada() {
 }
 
 /* ---- Inicio ---- */
+const cierra = clave => `<button type="button" class="quita" data-oculta="${esc(clave)}" aria-label="Descartar el aviso" data-tip="Descartar">×</button>`;
+// un fallo descartado vuelve a avisar si después se copió bien y falla otra vez, o si cambia de tipo
+const claveFallo = (b, p) => `${b.id}:fallo:${p.corto}:${b.ultima_correcta || ''}:${Math.floor(Date.now() / 6048e5)}`;
+let descartados = [];
+
 function pendientes() {
   const fila = (b, que, boton, attr, mal, ayuda, clave) => `<div class="pendiente ${mal ? 'mal' : ''}">
     <button type="button" class="quien-es" data-ficha="${b.id}"${ayuda ? ` data-tip="${esc(ayuda)}"` : ''}><b>${esc(b.nombre || b.correo)}</b><small>${esc(que)}</small></button>
-    <div class="fila"><button class="btn ${mal ? 'naranja' : 'claro'} mini" ${attr}>${boton}</button>${clave ? `<button type="button" class="quita" data-oculta="${clave}" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button>` : ''}</div></div>`;
+    <div class="fila"><button class="btn ${mal ? 'naranja' : 'claro'} mini" ${attr}>${boton}</button>${cierra(clave)}</div></div>`;
   const filas = [], oculto = new Set(preferencias.ocultos);
+  descartados = [];
+  const calla = clave => oculto.has(clave) && !!descartados.push(clave);
   for (const b of activos()) {
     const p = problema(b);
-    if (p) filas.push(fila(b, p.que, p.boton, p.copia ? `data-accion="copiar" data-id="${b.id}"` : `data-ficha="${b.id}"`, true, detalle(b, p)));
+    if (p && !calla(claveFallo(b, p))) filas.push(fila(b, p.que, p.boton, p.copia ? `data-accion="copiar" data-id="${b.id}"` : `data-ficha="${b.id}"`, true, detalle(b, p), claveFallo(b, p)));
   }
   for (const b of datos.buzones) {
     if (b.archivado) {
-      if (b.conservar_hasta && b.conservar_hasta <= new Date().toISOString().slice(0, 10) && !oculto.has(b.id + ':plazo'))
-        filas.push(fila(b, 'Ha cumplido su plazo: ya puedes borrar el archivo', 'Verlo', `data-ficha="${b.id}"`, false, '', b.id + ':plazo'));
+      if (b.conservar_hasta && b.conservar_hasta <= new Date().toISOString().slice(0, 10) && !calla(`${b.id}:plazo:${b.conservar_hasta}`))
+        filas.push(fila(b, 'Ha cumplido su plazo: ya puedes borrar el archivo', 'Verlo', `data-ficha="${b.id}"`, false, '', `${b.id}:plazo:${b.conservar_hasta}`));
       continue;
     }
-    if (b.conservar && b.por_vencer && !oculto.has(b.id + ':vencidos'))
-      filas.push(fila(b, `${plural(b.por_vencer.correos, 'correo ha pasado', 'correos han pasado')} del plazo: decide si los borras`, 'Verlo', `data-ficha="${b.id}"`, false, '', b.id + ':vencidos'));
-    const c = b.copia2 || {};
-    if (preferencias.segunda && !oculto.has(b.id + ':segunda') && (c.error || c.fecha && Date.now() - new Date(c.fecha) > 14 * 864e5))
-      filas.push(fila(b, c.error || 'La segunda copia lleva semanas sin actualizarse', 'Actualizar', 'data-accion="segunda-ahora"', false, '', b.id + ':segunda'));
-    if (b.repetir === 'no' && !oculto.has(b.id + ':repite')) filas.push(fila(b, 'No se repite sola', 'Repetir cada semana', `data-repite="${b.id}"`, false, '', b.id + ':repite'));
-    if (lleno(b) > 75 && b.tipo !== 'google' && !problema(b) && !oculto.has(b.id + ':lleno')) filas.push(fila(b, `Buzón ${lleno(b)}% lleno en el servidor`, 'Liberar espacio', `data-accion="liberar" data-id="${b.id}"`, false, '', b.id + ':lleno'));
+    const vencidos = b.por_vencer && `${b.id}:vencidos:${b.por_vencer.correos}`;
+    if (b.conservar && b.por_vencer && !calla(vencidos))
+      filas.push(fila(b, `${plural(b.por_vencer.correos, 'correo ha pasado', 'correos han pasado')} del plazo: decide si los borras`, 'Verlo', `data-ficha="${b.id}"`, false, '', vencidos));
+    const c = b.copia2 || {}, dos = `${b.id}:segunda:${String(c.error || c.fecha || '').slice(0, 80)}`;
+    const lleva = `${b.id}:lleno:${lleno(b) >= 95 ? 95 : lleno(b) >= 90 ? 90 : 75}`;
+    if (preferencias.segunda && (c.error || c.fecha && Date.now() - new Date(c.fecha) > 14 * 864e5) && !calla(dos))
+      filas.push(fila(b, c.error || 'La segunda copia lleva semanas sin actualizarse', 'Actualizar', 'data-accion="segunda-ahora"', false, '', dos));
+    if (b.repetir === 'no' && !calla(b.id + ':repite')) filas.push(fila(b, 'No se repite sola', 'Repetir cada semana', `data-repite="${b.id}"`, false, '', b.id + ':repite'));
+    if (lleno(b) > 75 && b.tipo !== 'google' && !problema(b) && !calla(lleva)) filas.push(fila(b, `Buzón ${lleno(b)}% lleno en el servidor`, 'Liberar espacio', `data-accion="liberar" data-id="${b.id}"`, false, '', lleva));
   }
-  if (!preferencias.segunda && !oculto.has('segunda') && activos().some(b => b.ultima_correcta))
+  if (!preferencias.segunda && activos().some(b => b.ultima_correcta) && !calla('segunda'))
     filas.push(`<div class="pendiente"><div><b>Recomendado: una segunda copia</b><small class="quieta">En un disco USB o NAS, por si falla este ordenador.</small></div>
-      <div class="fila"><button class="btn claro mini" data-accion="segunda">Elegir</button><button type="button" class="quita" data-oculta="segunda" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button></div></div>`);
+      <div class="fila"><button class="btn claro mini" data-accion="segunda">Elegir</button>${cierra('segunda')}</div></div>`);
   const ocupado = datos.buzones.reduce((s, b) => s + (b.bytes || 0), 0);
-  if (preferencias.aviso_gb && ocupado > preferencias.aviso_gb * 1e9)
-    filas.unshift(`<div class="pendiente mal"><div><b>Las copias ocupan ${pesa(ocupado)}</b><small>Tu aviso está en ${preferencias.aviso_gb} GB. Nada se borra solo.</small></div></div>`);
+  const lleva = `gb:${preferencias.aviso_gb}:${Math.floor(ocupado / (preferencias.aviso_gb * 1.25e9))}`;  // vuelve al crecer otro cuarto
+  if (preferencias.aviso_gb && ocupado > preferencias.aviso_gb * 1e9 && !calla(lleva))
+    filas.unshift(`<div class="pendiente mal"><div><b>Las copias ocupan ${pesa(ocupado)}</b><small>Tu aviso está en ${preferencias.aviso_gb} GB. Nada se borra solo.</small></div><div class="fila">${cierra(lleva)}</div></div>`);
   const mal = datos.buzones.filter(problema).length;
-  return (filas.slice(0, 8).join('') || nada('Nada pendiente.'))
-    + (filas.length > 8 ? `<div class="otras"><button type="button" class="enlace" data-accion="buzones" ${mal > 8 ? 'data-filtro="mal"' : ''}>Y ${filas.length - 8} más</button></div>` : '');
+  return filas.slice(0, 8).join('')
+    + (filas.length > 8 ? `<div class="otras"><button type="button" class="enlace" data-accion="buzones" ${mal > 8 ? 'data-filtro="mal"' : ''}>Y ${filas.length - 8} más</button></div>` : '')
+    + (descartados.length ? `<div class="otras"><button type="button" class="enlace" id="ver-descartados">${plural(descartados.length, 'aviso descartado', 'avisos descartados')} · Volver a mostrar</button></div>` : '');
 }
 
 const ESTADOS = {ok: ['✓', 'Copia correcta'], no: ['×', 'Falló'], nada: ['–', 'Sin copia']};
@@ -212,13 +240,30 @@ const dia = iso => new Date(iso + 'T00:00:00').toLocaleDateString('es-ES', {day:
 
 function semanas(lista) {
   const cuando_ = datos.semanas || [];
-  const celda = (s, n) => {
-    const t = `${dia(cuando_[n])} · ${ESTADOS[s.estado][1]}` + (s.estado === 'ok' ? `\n${plural(s.correos, 'correo', 'correos')}` : s.problema ? '\n' + s.problema : '');
+  const celda = (b, s, n) => {
+    const antes = (b.semanas || []).slice(0, n).reverse().find(x => x.estado === 'ok');
+    const t = `${b.correo}\nSemana del ${dia(cuando_[n])} · ${ESTADOS[s.estado][1]}` + (s.estado === 'ok' ? `\n${plural(s.correos, 'correo', 'correos')}${antes && s.correos > antes.correos ? ` · ${miles(s.correos - antes.correos)} más` : ''}` : s.problema ? '\n' + s.problema : '') + (b.ultima_correcta ? `\nÚltima correcta: ${fecha(b.ultima_correcta).toLowerCase()}` : '');
     return `<span class="celda ${s.estado}" data-tip="${esc(t)}" tabindex="0" aria-label="${esc(t)}">${ESTADOS[s.estado][0]}</span>`;
   };
   return `<table class="semanas"><thead><tr><th></th>${cuando_.map((f, i) => `<th scope="col">${i % 7 ? '' : dia(f)}</th>`).join('')}</tr></thead>
-    <tbody>${lista.map(b => `<tr><th scope="row"><button type="button" data-ficha="${b.id}">${esc(b.correo)}</button></th>${(b.semanas || []).map((s, n) => `<td>${celda(s, n)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <tbody>${lista.map(b => `<tr><th scope="row"><button type="button" data-ficha="${b.id}">${esc(b.correo)}</button></th>${(b.semanas || []).map((s, n) => `<td>${celda(b, s, n)}</td>`).join('')}</tr>`).join('')}</tbody></table>
     <p class="leyenda">${Object.keys(ESTADOS).map(e => `<span><span class="celda ${e}" aria-hidden="true">${ESTADOS[e][0]}</span>${ESTADOS[e][1]}</span>`).join('')}</p>`;
+}
+
+const cifras = lista => `<div class="cifras">${lista.map(([n, que, mas, atr]) => `<button type="button" ${atr} ${mas ? `data-tip="${esc(mas)}"` : ''}><b>${n}</b><span>${que}</span></button>`).join('')}</div>`;
+
+// lo que tenían los buzones en cada copia; una semana sin copia arrastra la anterior
+function grafica(lista) {
+  const ultimo = new Map(), semanas_ = datos.semanas || [];
+  const puntos = semanas_.map((f, n) => {
+    for (const b of lista) if ((b.semanas || [])[n]?.estado === 'ok') ultimo.set(b.id, b.semanas[n].correos);
+    return {f, n: [...ultimo.values()].reduce((a, c) => a + c, 0)};
+  }).filter(x => x.n);
+  if (puntos.length < 3) return '';
+  const tope = Math.max(...puntos.map(x => x.n));
+  return `<section class="caja"><h2>Correo copiado</h2><p class="explica">Cuántos correos tenían tus buzones: <b>${miles(puntos.at(-1).n)}</b>${puntos.at(-1).n > puntos[0].n ? `, ${miles(puntos.at(-1).n - puntos[0].n)} más que el ${dia(puntos[0].f)}` : ''}.</p>
+    <ol class="columnas">${puntos.map((x, i) => `<li tabindex="0" data-tip="${esc(`Semana del ${dia(x.f)}\n${plural(x.n, 'correo', 'correos')}` + (i ? `\n${x.n >= puntos[i - 1].n ? '+' : '−'}${miles(Math.abs(x.n - puntos[i - 1].n))} respecto a la anterior` : ''))}">
+      <i style="height:${Math.max(3, x.n / tope * 100)}%"></i><small>${i === 0 || i === puntos.length - 1 ? dia(x.f) : ''}</small></li>`).join('')}</ol></section>`;
 }
 
 async function inicio(quieto) {
@@ -238,18 +283,24 @@ async function inicio(quieto) {
   const orden = [...activos()].sort((a, b) => !!problema(b) - !!problema(a));
   const vivos = activos().length;
   const sueltos = activos().filter(b => b.repetir === 'no').length;  // copiado, pero no se repetirá solo
+  const pendiente = pendientes();
   pinta(`${titulo(copiando ? 'Copiando tu <em>correo</em>' : mal ? `${mal} <em>por revisar</em>` : sueltos ? `Copiado, con <em>${sueltos} sin repetir</em>` : 'Todo <em>a salvo</em>', `<div class="fila"><span>${proxima()}</span>${vivos > 1 ? '<button class="btn mini" data-accion="todos">Copiar todos ahora</button>' : vivos ? `<button class="btn mini" data-accion="copiar" data-id="${orden[0].id}">Copiar ahora</button>` : ''}</div>`)}
+  ${cifras([[miles(suma(correos)), 'correos guardados', [...mayores.slice(0, 6).map(b => `${b.correo}: ${miles(correos(b))}`), ...[['contactos', suma(b => b.contactos)], ['citas', suma(b => b.citas)]].filter(f => f[1]).map(([t, n]) => `${miles(n)} ${t}`)].join('\n'), 'data-accion="buzones"'],
+    [pesa(total), 'en copias', datos.libre == null ? '' : `${tamano(datos.libre)} libres en el disco`, 'data-accion="ajustes"'],
+    [`${vivos - activos().filter(problema).length} de ${vivos}`, vivos === 1 ? 'buzón al día' : 'buzones al día', activos().filter(problema).slice(0, 6).map(b => `${b.correo}: ${problema(b).corto}`).join('\n') || 'Copia correcta y reciente', `data-accion="buzones" ${activos().some(problema) ? 'data-filtro="mal"' : ''}`]])}
+  ${pendiente.includes('class="pendiente') ? `<section class="caja atencion"><h2>Requieren atención</h2>${pendiente}</section>` : pendiente}
   <div class="maestro">
-    <section class="caja"><h2>Protección</h2><p class="explica">Lo que necesita atención.</p>${pendientes()}</section>
-    <section class="caja"><h2>Contenido guardado</h2><p class="explica">Lo que hay dentro de tus copias.</p><table class="tabla"><tbody>
-      <tr><th scope="row">Correos</th><td>${miles(suma(correos))}</td></tr>${[['Contactos', suma(b => b.contactos)], ['Citas', suma(b => b.citas)]].filter(f => f[1]).map(([t, n]) => `<tr><th scope="row">${t}</th><td>${miles(n)}</td></tr>`).join('')}</tbody></table>
-      </section>
-    <section class="caja"><h2>Almacenamiento</h2><p class="explica">Lo que ocupa cada buzón en el disco.</p><p class="usado"><b>${pesa(total)}</b> en copias${datos.libre == null ? '' : ` · ${tamano(datos.libre)} libres`}</p>
+    <section class="caja"><h2>Almacenamiento</h2><p class="explica">Lo que ocupa cada buzón en el disco.</p>
       ${datos.lleno_el ? `<p class="quieta">Al ritmo actual, el disco se llena hacia ${new Date(datos.lleno_el + 'T00:00:00').toLocaleDateString('es-ES', {month: 'long', year: 'numeric'})}.</p>` : ''}
-      <ul class="barras">${barras.map(x => `<li><button type="button" ${x.otros ? 'data-accion="buzones"' : `data-ficha="${x.id}"`} data-tip="${x.otros ? x.otros + ' buzones\n' : ''}${esc(plural(x.n, 'correo', 'correos'))}\n${pesa(x.bytes)}"><span>${esc(x.texto)}</span><span><i style="width:${x.bytes / tope * 100}%"></i></span><span>${pesa(x.bytes)}</span></button></li>`).join('')}</ul></section>
+      <ul class="barras">${barras.map(x => `<li><button type="button" ${x.otros ? 'data-accion="buzones"' : `data-ficha="${x.id}"`} data-tip="${esc([x.texto, x.otros ? x.otros + ' buzones' : '', `${plural(x.n, 'correo', 'correos')} · ${pesa(x.bytes)}`, total ? `${Math.round(x.bytes / total * 100)} % de tus copias` : '', x.n ? `Media de ${tamano(x.bytes / x.n)} por correo` : '', x.id ? `Última copia: ${fecha(datos.buzones.find(b => b.id === x.id).ultima_correcta).toLowerCase()}` : ''].filter(Boolean).join('\n'))}"><span>${esc(x.texto)}</span><span><i style="width:${x.bytes / tope * 100}%"></i></span><span>${pesa(x.bytes)}</span></button></li>`).join('')}</ul></section>
+    ${grafica(activos())}
     <section class="caja entera"><h2>Últimas 8 semanas</h2><p class="explica">Si cada buzón se ha copiado, semana a semana.</p>${semanas(orden.slice(0, 6))}
       ${todos.length > 6 ? `<div class="otras"><button type="button" class="enlace" data-accion="buzones">Ver los ${todos.length} buzones</button></div>` : ''}</section>
   </div>`, quieto, true);
+  if ($('ver-descartados')) $('ver-descartados').onclick = async () => {
+    await guardaPreferencias({ocultos: preferencias.ocultos.filter(x => !descartados.includes(x))});
+    inicio(true);
+  };
   refresca(inicio);
 }
 
@@ -288,15 +339,15 @@ async function buzones(quieto, filtro) {
       const p = problema(b);
       return `<li class="buzon ${p ? 'mal' : ''} ${recien.has(b.id) ? 'recien' : ''}" data-ficha="${b.id}" ${b.archivado ? '' : 'draggable="true"'}>
         <label class="marca"><input type="checkbox" data-marca="${b.id}" aria-label="Marcar ${esc(b.correo)}" ${lista_.marcados.has(b.id) ? 'checked' : ''}></label>
-        <div><button type="button" class="cuenta" data-ficha="${b.id}">${esc(b.correo)}</button>${b.nombre ? `<small class="alias">${esc(b.nombre)}</small>` : ''}${etiquetas(b)}
-        <small class="estado">${esc(b.copiando ? 'Se está copiando ahora…' : p ? p.que : `${b.archivado ? 'Archivado el ' + dia_(b.archivado) : 'Copiado ' + fecha(b.ultima_correcta).toLowerCase()} · ${plural((b.guardados || 0) + (b.liberados || 0), 'correo', 'correos')}`)}</small></div>
-        ${barra(b.archivado ? null : lleno(b))}
+        <div class="quien-b"><button type="button" class="cuenta" data-ficha="${b.id}">${esc(b.correo)}</button>${b.nombre ? `<small class="alias">${esc(b.nombre)}</small>` : ''}</div>
+        ${etiquetas(b, true)}
+        <div class="pildoras">${pildoras(b)}</div>
         <div class="botones">${b.copiando || b.archivado ? '' : p && !p.copia ? `<button type="button" class="btn naranja mini" data-ficha="${b.id}">Arreglar</button>` : p ? `<button type="button" class="btn claro" data-accion="copiar" data-id="${b.id}">Copiar ahora</button>` : `<button type="button" class="icono" data-accion="copiar" data-id="${b.id}" aria-label="Copiar ahora ${esc(b.correo)}" data-tip="Copiar ahora">${dibujo(REPETIR)}</button>`}</div></li>`;
     };
     const plegadas = new Set(preferencias.plegadas);
     const grupo = (s, los) => {
       const cerrada = plegadas.has(s) && !filtrando;
-      return `<li class="grupo-t" data-sec="${esc(s)}" ${s ? 'draggable="true"' : ''}>${s ? `<input type="checkbox" data-marca-sec="${esc(s)}" aria-label="Marcar la sección ${esc(s)}">` : ''}<button type="button" class="pliegue" data-pliega="${esc(s)}" aria-expanded="${!cerrada}">${cerrada ? '▸' : '▾'} ${esc(s || 'Sin sección')} <small>${los.length}</small></button>
+      return `<li class="grupo-t" data-sec="${esc(s)}" ${s ? 'draggable="true"' : ''}>${s ? `<input type="checkbox" data-marca-sec="${esc(s)}" aria-label="Marcar la sección ${esc(s)}">` : ''}<button type="button" class="pliegue" data-pliega="${esc(s)}" aria-expanded="${!cerrada}">${cerrada ? '▸' : '▾'} ${s ? `<i class="punto color-${colorDe(s)}"></i>` : ''}${esc(s || 'Sin sección')} <small>${los.length}</small></button>
         ${s ? `<button type="button" class="icono" data-opciones="${esc(s)}" aria-label="Opciones de la sección ${esc(s)}" data-tip="Opciones de la sección">⋯</button>` : ''}</li>` + (cerrada ? '' : los.map(fila).join(''));
     };
     let html = '';
@@ -536,11 +587,11 @@ async function ficha(id, aviso, quieto) {
   seccion(entradaFicha === 'buzones' ? 'buzones' : entradaFicha);
   vuelta = {vista: 'ficha', id};
   // al entrar en otro buzón se empieza por lo que pide atención; al repintar, donde estabas
-  if (pestana.id !== id) pestana = {id, cual: b.conservar && b.por_vencer ? 'auto' : b.archivado ? 'historial' : 'auto'};
+  if (pestana.id !== id) pestana = {id, cual: 'auto'};
   const p = problema(b), u = b.ultima, bien = estaBien(b), clave = !!(u && u.clave_mal);
   const carpetas = h.carpetas || [], faltan = carpetas.filter(c => !c.bien);
   const tecnicos = [['Servidor', b.servidor], ['Puerto', `${b.puerto || 993} · ${Number(b.puerto) === 143 ? 'STARTTLS' : 'SSL/TLS'}`], ['Usuario', b.usuario || b.correo], ['Carpeta', b.carpeta], ['Ocupa', pesa(b.bytes)]];
-  pinta(`${atrasA(entradaFicha, {inicio: 'Inicio', buzones: 'Buzones', actividad: 'Tareas'}[entradaFicha])}
+  pinta(`${atrasA(entradaFicha, {inicio: 'Inicio', buzones: 'Buzones', actividad: 'Actividad'}[entradaFicha])}
     <div class="cabeza">${quien(b.correo)}${b.nombre ? `<p class="quieta">${esc(b.nombre)}</p>` : ''}${etiquetas(b)}</div>
     ${b.alerta ? `<div class="banda"><b>${esc(b.alerta.texto)}</b><button type="button" class="btn naranja mini" id="visto">Entendido</button></div>` : ''}
     ${b.archivado ? `<div class="banda"><b>Archivado el ${dia_(b.archivado)}. ${b.conservar_hasta ? 'Conservar hasta el ' + dia_(b.conservar_hasta) + '.' : 'Sin fecha de borrado.'}</b><button type="button" class="btn claro mini" id="reactivar">Volver a activar</button></div>` : ''}
@@ -548,7 +599,8 @@ async function ficha(id, aviso, quieto) {
     ${gemeloDe(b) ? `<div class="banda"><b>Mismo buzón que ${esc(gemeloDe(b).correo)}: se copia dos veces</b><div class="fila"><button type="button" class="btn claro mini" data-ficha="${gemeloDe(b).id}">Ver el otro</button><button type="button" class="quita" data-oculta="${id}:gemelo" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button></div></div>` : ''}
     ${b.repetir === 'no' && !b.copiando && !b.archivado && !preferencias.ocultos.includes(id + ':repite') ? `<div class="banda"><b>No se repite sola</b><div class="fila"><button type="button" class="btn naranja mini" data-repite="${id}">Repetir cada semana</button><button type="button" class="quita" data-oculta="${id}:repite" aria-label="No volver a avisar" data-tip="No volver a avisar">×</button></div></div>` : ''}
     <div class="caja principal">
-        ${(clave || b.alerta) && !b.copiando ? '' : `<p class="estado ${p ? 'mal' : ''}">${esc(b.copiando ? 'Se está copiando ahora…' : p ? p.que : `✓ Copiado ${fecha(b.ultima_correcta).toLowerCase()} · ${plural((b.guardados || 0) + (b.liberados || 0), 'correo', 'correos')}`)}</p>`}
+        ${(clave || b.alerta) && !b.copiando ? '' : `<div class="pildoras">${pildoras(b)}</div>`}
+        ${p && !b.copiando && !clave && !b.alerta && p.que !== p.corto ? `<p class="estado mal">${esc(p.que)}</p>` : ''}
         ${b.falta ? nada('Conecta el disco donde la guardaste y vuelve a probar.') : ''}
         <div class="acciones">${b.copiando || clave ? '' : b.falta ? `<button type="button" class="btn naranja" data-ficha="${id}">Reintentar</button>` : `<button type="button" class="btn ${bien ? '' : 'naranja'}" data-accion="copiar" data-id="${id}">${bien || b.atrasado ? 'Copiar ahora' : u ? 'Terminar copia' : 'Crear copia'}</button>`}
           <button type="button" class="btn claro" data-accion="restaurar" data-id="${id}">Recuperar</button>${b.guardados != null || u ? `<button type="button" class="btn claro" data-accion="buscar" data-id="${id}">Consultar correo</button>` : ''}
@@ -557,7 +609,7 @@ async function ficha(id, aviso, quieto) {
         <p class="error" id="e-${id}" role="alert" hidden></p>
         <p class="quieta" id="aviso" role="status" ${aviso ? '' : 'hidden'}>${esc(aviso || '')}</p>
       </div>
-    <div class="elige pestanas" role="group" aria-label="Apartados del buzón">${[['auto', 'Copia'], ['conexion', 'Conexión'], ['espacio', 'Espacio'], ['historial', 'Historial'], ['mas', 'Más']].map(([v, n]) => `<button type="button" data-pestana="${v}" aria-pressed="${v === pestana.cual}">${n}</button>`).join('')}</div>
+    <div class="elige pestanas" role="group" aria-label="Apartados del buzón">${[['auto', 'Resumen'], ['conexion', 'Configuración'], ['espacio', 'Espacio y borrado']].map(([v, n]) => `<button type="button" data-pestana="${v}" aria-pressed="${v === pestana.cual}">${n}</button>`).join('')}</div>
     <p class="error" id="fallo" role="alert" hidden></p>
     <div class="maestro" data-panel="auto">
       <form class="caja" id="ajustes" novalidate><h2>Copia automática</h2>
@@ -565,6 +617,10 @@ async function ficha(id, aviso, quieto) {
         <label class="campo" id="c-hora">A las<input type="time" id="hora" value="${esc(b.hora)}"></label>
         <button class="btn naranja ancho" id="guardar">Guardar</button></form>
       ${seguridad(b)}
+      <div class="caja entera"><h2>Historial</h2>
+        ${carpetas.length ? `<p class="cabecera"><b>${faltan.length ? plural(faltan.length, 'carpeta sin copiar entera', 'carpetas sin copiar enteras') : 'Todas las carpetas copiadas'}</b></p>
+          <details><summary class="enlace">Carpetas</summary><ul class="filas estado-carpetas">${carpetas.map(c => `<li class="${c.bien ? '' : 'mal'}"><span>${c.bien ? '✓' : '!'} ${esc(c.nombre)}</span><small>${miles(c.copiados)} de ${miles(c.en_servidor)}</small></li>`).join('')}</ul></details>` : ''}
+        ${(h.sucesos || []).length ? `<ul class="sucesos">${h.sucesos.slice(0, 20).map(suceso).join('')}</ul>` : nada('Todavía no hay nada anotado.')}</div>
     </div>
     <div class="maestro" data-panel="conexion">
       <div class="caja"><h2>Contraseña</h2>
@@ -580,29 +636,22 @@ async function ficha(id, aviso, quieto) {
       <div class="caja"><h2>Servidor</h2><dl class="ficha-tec">${tecnicos.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
         <div class="pila">${b.archivado ? '' : '<button type="button" class="btn claro mini" id="servidor-nuevo">Servidor, puerto o usuario</button>'}
         <button type="button" class="btn claro mini" id="copia-tecnicos">Copiar datos técnicos</button></div></div>
+      ${organizar(b)}
+      <div class="caja"><h2>Este buzón</h2><div class="pila"><button type="button" class="btn claro" id="renombrar">Poner nombre</button>${u && !b.falta && !b.copiando ? '<button type="button" class="btn claro" id="mover">Mover la copia</button>' : ''}</div></div>
     </div>
     <div class="maestro" data-panel="espacio">
-      <div class="caja" id="c-limpieza"><h2>Espacio en el servidor</h2>
+      <div class="caja zona" id="c-limpieza"><h2>Espacio en el servidor</h2>
         ${lleno(b) == null ? '' : `<small>Buzón ${lleno(b)}% lleno</small>${barra(lleno(b))}`}
         <label class="campo">Borrar correo antiguo del servidor<select id="limpieza" form="ajustes">${[[0, 'No borrar nada'], [24, 'Lo de más de 2 años'], [12, 'Lo de más de 1 año'], [6, 'Lo de más de 6 meses']].map(([v, n]) => `<option value="${v}" ${(b.limpieza || 0) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <button class="btn naranja mini" form="ajustes" id="aplica-limpieza" hidden>Guardar</button>
         ${nada('Lo que elijas se borra del servidor (también del móvil) tras cada copia automática correcta. Se queda en tu copia. Destacados y borradores no se tocan.')}
         ${bien && b.tipo !== 'google' && !b.copiando ? `<button type="button" class="btn claro mini" data-accion="liberar" data-id="${id}">Liberar espacio ahora</button>` : ''}</div>
       ${b.guardados != null || b.ultima ? '<div class="caja"><h2>Adjuntos grandes</h2><p class="quieta">Lo que más ocupa en tu copia.</p><button type="button" class="btn claro mini" id="grandes">Ver los más grandes</button></div>' : ''}
-    </div>
-    <div class="maestro" data-panel="historial">
-      <div class="caja entera"><h2>Historial</h2>
-        ${carpetas.length ? `<p class="cabecera"><b>${faltan.length ? plural(faltan.length, 'carpeta sin copiar entera', 'carpetas sin copiar enteras') : 'Todas las carpetas copiadas'}</b></p>
-          <details><summary class="enlace">Carpetas</summary><ul class="filas estado-carpetas">${carpetas.map(c => `<li class="${c.bien ? '' : 'mal'}"><span>${c.bien ? '✓' : '!'} ${esc(c.nombre)}</span><small>${miles(c.copiados)} de ${miles(c.en_servidor)}</small></li>`).join('')}</ul></details>` : ''}
-        ${(h.sucesos || []).length ? `<ul class="sucesos">${h.sucesos.slice(0, 20).map(suceso).join('')}</ul>` : nada('Todavía no hay nada anotado.')}</div>
-    </div>
-    <div class="maestro" data-panel="mas">
-      ${organizar(b)}
-      <div class="caja"><h2>Este buzón</h2><div class="pila"><button type="button" class="btn claro" id="renombrar">Poner nombre</button>${u && !b.falta && !b.copiando ? '<button type="button" class="btn claro" id="mover">Mover la copia</button>' : ''}
-        ${b.archivado ? '' : '<button type="button" class="btn claro" id="archivar">Archivar (ya no se usa)</button>'}</div></div>
-      <div class="caja entera"><h2>Quitar o borrar</h2><p class="quieta">Quitar: deja de copiarse y lo copiado se queda. Borrar: elimina lo copiado en este ordenador. Ninguno toca tu correo.</p>
+      ${b.archivado ? '' : '<div class="caja"><h2>Ya no se usa</h2><p class="quieta">Deja de copiarse y lo copiado se conserva. No borra nada.</p><button type="button" class="btn claro mini" id="archivar">Archivar</button></div>'}
+      <div class="caja entera zona"><h2>Quitar o borrar</h2><p class="quieta">Quitar: deja de copiarse y lo copiado se queda. Borrar: elimina lo copiado en este ordenador. Ninguno toca tu correo.</p>
         <div class="acciones">${u && !b.falta && !b.copiando ? '<button type="button" class="btn peligro" id="borrar-copia">Borrar la copia</button>' : ''}<button type="button" class="btn peligro" id="quitar">Quitar del programa</button></div></div>
-    </div>`, quieto, true);
+    </div>
+`, quieto, true);
   const abre = cual => {
     pestana.cual = cual;
     for (const x of app.querySelectorAll('[data-panel]')) x.hidden = x.dataset.panel !== cual;
@@ -765,11 +814,14 @@ async function resultadoImportar(t) {
 async function buscar(id) {
   await carga();
   seccion('buscar');
+  if (id) return explorar(id);
   const todos = [...datos.buzones, ...(datos.importados || []).filter(i => i.esta)];
-  if (id || todos.length === 1) return explorar(id || todos[0].id);
-  vuelta = {vista: 'buscar'};  // «Volver» desde un buzón trae aquí
-  pinta(`${titulo('Consultar correo', '', 'Lee y busca en tus copias, aunque el correo ya no esté en el buzón.')}<div class="caja">${datos.buzones.length ? `<p>¿En qué buzón?</p><ul class="filas-a">${datos.buzones.map(b => `<li><button type="button" class="quien-es" data-accion="buscar" data-id="${b.id}"><b>${esc(b.correo)}</b><small>${esc(b.etiqueta || b.proveedor || b.servidor)}</small></button></li>`).join('')}</ul>`
-    : '<p>Aquí podrás buscar cualquier correo de tus copias.</p><div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div>'}</div>${listaImportados()}
+  vuelta = {vista: 'buscar'};
+  if (todos.length) {
+    if (!preferencias.explorador) return explorar('*');
+    return explorar(todos.some(x => hallazgo && x.id === hallazgo.id) ? hallazgo.id : todos[0].id);
+  }
+  pinta(`${titulo('Consultar', '', 'Lee y busca en tus copias, aunque el correo ya no esté en el buzón.')}<div class="caja"><p>Aquí podrás buscar cualquier correo de tus copias.</p><div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div></div>${listaImportados()}
     <div class="opciones-v">
     ${opcion('data-accion="abrircopia"', 'suyo', 'Abrir una copia', 'La de otro ordenador o la que está en un NAS, sin configurar el buzón.')}
     ${opcion('data-accion="importar"', 'archivo', 'Abrir un archivo de correo', 'PST u OST de Outlook, MBOX o EML. El original no se toca.')}</div>`);
@@ -780,8 +832,9 @@ async function recuperar() {
   seccion('recuperar');
   vuelta = {vista: 'recuperar'};
   pinta(`${titulo('Recuperar', '', 'Devuelve correos a un buzón desde tus copias. No borra ni duplica nada.')}<div class="opciones-v">
+    ${opcion('data-accion="buscar"', 'lupa', 'Unos correos sueltos', 'Búscalos, márcalos y devuélvelos.')}
     ${opcion('data-accion="restaurar"', 'suyo', 'Un buzón', 'Al suyo o a otra cuenta: eliges la dirección antes de subir nada.')}
-    ${opcion('data-accion="varias-restaurar"', 'varias', 'Varias cuentas a la vez', 'Sube varias copias de una sola vez, también a otro servidor.')}
+    ${opcion('data-accion="varias-restaurar"', 'varias', 'Varios buzones a la vez', 'Sube varias copias de una sola vez, también a otro servidor.')}
     ${opcion('data-accion="migracion"', 'mudanza', 'Cambio de proveedor', 'Te guía paso a paso si tu empresa se muda de servidor de correo.')}</div>`);
 }
 
@@ -790,6 +843,32 @@ const visto = {filtro: '', id: '', pestana: ''};
 const CADA = {dia: 'Cada día', semana: 'Cada semana', mes: 'Cada mes'};
 const meses = n => n % 12 ? plural(n, 'mes', 'meses') : plural(n / 12, 'año', 'años');
 let sondeoTareas;
+
+const FRECUENCIAS = {...CADA, no: 'Sin programar'};
+// quién se copiará cada día; hoy solo cuenta lo que aún no ha pasado de hora
+const semana = () => [0, 1, 2, 3, 4, 5, 6].map(i => {
+  const d = new Date();
+  d.setDate(d.getDate() + i);
+  const ahora = new Date().toTimeString().slice(0, 5);
+  return {dia: i ? d.toLocaleDateString('es-ES', {weekday: 'short', day: 'numeric'}) : 'Hoy', suyos: activos().filter(b =>
+    (b.repetir === 'dia' || (b.repetir === 'semana' && d.getDay() === 1) || (b.repetir === 'mes' && d.getDate() === 1))
+    && (i || (b.hora || '09:00') > ahora)).sort((x, y) => (x.hora || '09:00').localeCompare(y.hora || '09:00'))};
+});
+
+// la hora, la contraseña y la limpieza de cada uno se quedan como estaban
+async function cambiaFrecuencia(selector) {
+  const de = selector.dataset.frecuencia, a = selector.value, suyos = activos().filter(b => b.repetir === de);
+  const limpian = a === 'no' ? suyos.filter(b => b.limpieza).length : 0;
+  if (!await preguntar(`¿${FRECUENCIAS[a]} para ${plural(suyos.length, 'buzón', 'buzones')}?`,
+    `${suyos.map(b => b.correo).join(', ')}. La hora de cada uno no cambia.${limpian ? ` En ${plural(limpian, 'buzón', 'buzones')} dejará además de borrarse solo lo antiguo del servidor.` : ''}`, 'Cambiar')) { selector.value = ''; return; }
+  const fallos = [];
+  for (const b of suyos) {
+    const r = await api.ajustes(b.id, {repetir: a, hora: b.hora, recordar: b.recordar});
+    if (r.error || r.confirmar || r.confirmar_sitio) fallos.push(`${b.correo}: ${r.error || 'cámbialo desde su ficha'}`);
+  }
+  visto.aviso = `${plural(suyos.length - fallos.length, 'buzón cambiado', 'buzones cambiados')}.${fallos.length ? ` Sin cambiar: ${fallos.join(' · ')}` : ''}`;
+  actividad();
+}
 
 /* Lo que hace ahora, lo que hará solo y lo que ya hizo. Antes de que algo se borre, se ve aquí. */
 async function actividad(quieto) {
@@ -807,23 +886,30 @@ async function actividad(quieto) {
   const cuerpo = {
     ahora: () => `<div class="caja"><ul class="filas-a">${enMarcha.map(t => `<li><span class="quien-es"><b>${esc(HACIENDO[t.tipo] || 'Trabajando')}</b><small>${quien_(t)}${t === c.actual ? (t.total ? ` · ${miles(t.hechos)} de ${miles(t.total)}` : '') : ' · en espera'}</small></span>
       ${t === c.actual ? '<button type="button" class="btn claro mini" data-tarea="parar">Parar</button>' : `<button type="button" class="btn claro mini" data-quita="${t.n}">Quitar</button>`}</li>`).join('') || '<li>Ahora no se está haciendo nada.</li>'}</ul></div>`,
-    programadas: () => `<div class="caja"><ul class="filas-a">${programados.map(([d, b]) => `<li><span class="quien-es"><b>${esc(nombreCuenta(b))}</b><small>${CADA[b.repetir]} · próxima: ${cuandoToca(d)}</small>
+    programadas: () => `${programados.length ? `<div class="caja"><h2>Los próximos 7 días</h2><ol class="dias-s">${semana().map(x => `<li class="${x.suyos.length ? 'con' : ''}" tabindex="0" data-tip="${esc(x.suyos.length ? x.suyos.map(b => `${b.hora || '09:00'} · ${b.correo}`).join('\n') : 'Ninguna copia')}"><span>${x.dia}</span><b>${x.suyos.length}</b></li>`).join('')}</ol></div>` : ''}
+      <div class="caja"><ul class="filas-a">${programados.map(([d, b]) => `<li><span class="quien-es"><b>${esc(nombreCuenta(b))}</b>
       ${b.limpieza ? `<small class="rojo">Después borra del servidor lo de más de ${meses(b.limpieza)}</small>` : ''}${b.conservar ? `<small>Quita de la copia lo borrado hace más de ${meses(b.conservar)}</small>` : ''}</span>
-      <span class="fila"><button type="button" class="btn claro mini" data-accion="copiar" data-id="${b.id}">Copiar ahora</button><button type="button" class="btn claro mini" data-ficha="${b.id}">Cambiar</button></span></li>`).join('') || '<li>No hay ninguna copia programada.</li>'}</ul>
+      <span class="pildoras"><span class="pildora">${cuandoToca(d)}</span><span class="pildora">${CADA[b.repetir]}</span></span>
+      <span class="fila"><button type="button" class="icono" data-accion="copiar" data-id="${b.id}" aria-label="Copiar ahora ${esc(b.correo)}" data-tip="Copiar ahora">${dibujo(REPETIR)}</button><button type="button" class="icono" data-ficha="${b.id}" aria-label="Cambiar la programación de ${esc(b.correo)}" data-tip="Cambiar">${dibujo('<path d="m9 5 7 7-7 7"/>')}</button></span></li>`).join('') || '<li>No hay ninguna copia programada.</li>'}</ul>
       ${programados.length ? '<p class="quieta">Se hacen aunque el programa esté cerrado, con tu sesión de Windows iniciada.</p>' : ''}</div>
+      ${activos().length > 1 ? `<div class="caja"><h2>Cambiar varios a la vez</h2><ul class="filas-a">${Object.entries(FRECUENCIAS).map(([f, nombre]) => [f, nombre, activos().filter(b => b.repetir === f)]).filter(g => g[2].length).map(([f, nombre, suyos]) => `<li><span class="quien-es"><b>${nombre}: ${plural(suyos.length, 'buzón', 'buzones')}</b><small>${esc(suyos.map(b => b.correo).join(', '))}</small></span>
+        <select data-frecuencia="${f}" aria-label="Cambiar la frecuencia de: ${nombre}"><option value="">Cambiar a…</option>${Object.entries(FRECUENCIAS).filter(g => g[0] !== f).map(([x, n]) => `<option value="${x}">${n}</option>`).join('')}</select></li>`).join('')}</ul></div>` : ''}
       ${sueltos.length ? `<div class="caja"><h2>Sin programar</h2><ul class="filas-a">${sueltos.map(b => `<li><span class="quien-es"><b>${esc(nombreCuenta(b))}</b><small>Última copia: ${fecha(b.ultima_correcta).toLowerCase()}</small></span><button type="button" class="btn claro mini" data-ficha="${b.id}">Programar</button></li>`).join('')}</ul></div>` : ''}`,
     historial: () => {
       const ver = (datos.actividad || []).filter(s => (!visto.id || s.id === visto.id)
         && (!visto.filtro || (visto.filtro === 'fallo' ? s.estado !== 'bien' : s.tipo === visto.filtro)));
       return `<div class="fichas cinco">${TIPOS_SUCESO.map(([v, t]) => `<button type="button" data-tipo="${v}" aria-pressed="${v === visto.filtro}">${t}</button>`).join('')}</div>
         <label class="campo">Buzón<select id="act-b"><option value="">Todos</option>${datos.buzones.map(b => `<option value="${b.id}">${esc(nombreCuenta(b))}</option>`).join('')}</select></label>
-        <div class="caja"><ul class="filas-a">${ver.map(s => `<li><button type="button" class="quien-es" data-ficha="${s.id}"><b class="${s.estado === 'bien' ? '' : 'rojo'}">${esc(textoSuceso(s))}</b><small>${esc(s.correo)}${s.estado !== 'bien' && s.problema ? ' · ' + esc(s.problema) : ''}</small></button><small>${esc(fecha(s.fecha))}</small></li>`).join('') || '<li>Nada todavía.</li>'}</ul></div>`;
+        <div class="caja"><ul class="filas-a">${ver.map(s => `<li><button type="button" class="quien-es" data-ficha="${s.id}"><b class="${s.estado === 'bien' ? '' : 'rojo'}">${esc(textoSuceso(s))}</b><small>${esc(s.correo)}${s.estado !== 'bien' && s.problema ? ' · ' + esc(s.problema) : ''}</small></button><span class="pildora ${s.estado === 'bien' ? 'bien' : 'mal'}">${s.estado === 'bien' ? '✓ ' : ''}${esc(fecha(s.fecha))}</span></li>`).join('') || '<li>Nada todavía.</li>'}</ul></div>`;
     },
   };
-  pinta(`${titulo('Tareas', '', 'Lo que se está haciendo, lo que se hará solo y lo que ya se hizo.')}
+  pinta(`${titulo('Actividad', '', 'Lo que se está haciendo, lo que se hará solo y lo que ya se hizo.')}
     <div class="elige pestanas">${[['ahora', `Ahora${enMarcha.length ? ` (${enMarcha.length})` : ''}`], ['programadas', 'Programadas'], ['historial', 'Historial']].map(([v, t]) => `<button type="button" data-pest="${v}" aria-pressed="${v === visto.pestana}">${t}</button>`).join('')}</div>
+    <p class="quieta" id="act-aviso" role="status">${esc(visto.aviso || '')}</p>
     ${datos.buzones.length ? cuerpo[visto.pestana]() : '<div class="caja"><p>Todavía no hay buzones.</p><button type="button" class="btn naranja mini" data-accion="nuevo">Añadir buzón</button></div>'}`, quieto);
+  visto.aviso = '';
   for (const x of app.querySelectorAll('[data-pest]')) x.onclick = () => { visto.pestana = x.dataset.pest; actividad(); };
+  for (const x of app.querySelectorAll('[data-frecuencia]')) x.onchange = () => cambiaFrecuencia(x);
   for (const x of app.querySelectorAll('[data-quita]')) x.onclick = async () => { await api.quitar_cola(Number(x.dataset.quita)); vigilaCola(); actividad(); };
   const parar = app.querySelector('[data-tarea=parar]');
   if (parar) parar.onclick = async () => { if (await preguntar('¿Paramos?', 'Lo ya hecho se conserva. Lo que espera en la cola sigue.', 'Parar', false, 'Seguir')) await api.cancelar(); };
@@ -841,26 +927,23 @@ async function ajustesPrograma(aviso) {
   await carga();
   seccion('ajustes');
   vuelta = {vista: 'ajustes'};
-  pinta(`${titulo('Ajustes', '', 'Dónde se guardan las copias y cómo trabaja el programa.')}<div class="maestro"><div class="caja entera"><ul class="filas-a">
-    <li><div><b>Carpeta de las copias</b><small>${esc(datos.destino)}</small><small>Al cambiarla puedes mover también las copias que ya hay.</small></div><button type="button" class="btn claro mini" id="carpeta">Cambiar</button></li></ul></div>
-    <div class="caja"><h2>Segunda copia <small class="quieta">recomendada</small></h2>
-      <p class="quieta">${preferencias.segunda ? esc(preferencias.segunda) : 'Otra carpeta, mejor en un disco USB o NAS. Se actualiza tras cada copia y nunca borra nada.'}</p>
-      <div class="${preferencias.segunda ? 'pila' : 'fila'}"><button type="button" class="btn ${preferencias.segunda ? 'claro' : 'naranja'} mini" data-accion="segunda">${preferencias.segunda ? 'Cambiar' : 'Elegir carpeta'}</button>
-      ${preferencias.segunda ? '<button type="button" class="btn claro mini" data-accion="segunda-ahora">Actualizar ahora</button><button type="button" class="enlace" id="sin-segunda">Dejar de hacerla</button>' : ''}</div></div>
+  pinta(`${titulo('Ajustes', '', 'Dónde se guardan las copias y cómo trabaja el programa.')}<div class="maestro"><div class="caja entera"><h2>Dónde se guardan</h2><ul class="filas-a">
+    <li><div><b>Carpeta de las copias</b><small class="ruta">${esc(datos.destino)}</small></div><button type="button" class="btn claro mini" id="carpeta" data-tip="Al cambiarla puedes mover también las copias que ya hay">Cambiar</button></li>
+    <li><div><b>Segunda copia</b><small class="ruta">${preferencias.segunda ? esc(preferencias.segunda) : 'Recomendada: otra carpeta, mejor en un disco USB o NAS. Nunca borra nada.'}</small></div>
+      <span class="fila">${preferencias.segunda ? '<button type="button" class="btn claro mini" data-accion="segunda-ahora">Actualizar ahora</button><button type="button" class="enlace" id="sin-segunda">Dejar de hacerla</button>' : ''}<button type="button" class="btn ${preferencias.segunda ? 'claro' : 'naranja'} mini" data-accion="segunda">${preferencias.segunda ? 'Cambiar' : 'Elegir carpeta'}</button></span></li></ul></div>
     <div class="caja"><h2>Espacio</h2>
-      <div id="discos" role="status"><p class="quieta">Calculando…</p></div>
-      <label class="campo">Avisar si las copias pasan de<select id="aviso_gb">${[[0, 'No avisar'], [5, '5 GB'], [10, '10 GB'], [25, '25 GB'], [50, '50 GB'], [100, '100 GB'], [500, '500 GB']].map(([n, t]) => `<option value="${n}" ${preferencias.aviso_gb === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <p class="quieta">Solo avisa: para hacer sitio, mueve o borra copias.</p></div>
-    <div class="caja"><h2>Automático</h2>${nada('Las copias programadas se hacen aunque el programa esté cerrado, con la sesión de Windows iniciada.')}
-    ${datos.portable ? '' : `<label class="opcion"><span>Abrir al encender el ordenador<small>Se abre minimizado. No hace falta para las copias.</small></span><input type="checkbox" id="arranque" ${preferencias.arranque ? 'checked' : ''}></label>`}
-    <label class="opcion"><span>Quedarse junto al reloj<small>Al cerrar la ventana el programa sigue ahí, con el estado y «Copiar todos».</small></span><input type="checkbox" id="bandeja" ${preferencias.bandeja ? 'checked' : ''}></label>
-    <label class="opcion"><span>Avisar si hay una versión nueva<small>Lo mira en GitHub al abrir. No envía nada de tus buzones.</small></span><input type="checkbox" id="avisar_version" ${preferencias.avisar_version !== false ? 'checked' : ''}></label></div>
+      <div id="discos" role="status">${discosVistos || '<p class="quieta">Calculando…</p>'}</div>
+      <label class="campo">Avisar si las copias pasan de<select id="aviso_gb">${[[0, 'No avisar'], [5, '5 GB'], [10, '10 GB'], [25, '25 GB'], [50, '50 GB'], [100, '100 GB'], [500, '500 GB']].map(([n, t]) => `<option value="${n}" ${preferencias.aviso_gb === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <div class="caja"><h2>Automático</h2>
+    ${datos.portable ? '' : `<label class="opcion"><span>Abrir al encender el ordenador<small>Minimizado. Las copias no lo necesitan.</small></span><input type="checkbox" id="arranque" ${preferencias.arranque ? 'checked' : ''}></label>`}
+    <label class="opcion"><span>Quedarse junto al reloj<small>Sigue ahí al cerrar la ventana.</small></span><input type="checkbox" id="bandeja" ${preferencias.bandeja ? 'checked' : ''}></label>
+    <label class="opcion"><span>Avisar si hay versión nueva<small>Lo mira en GitHub; no envía nada tuyo.</small></span><input type="checkbox" id="avisar_version" ${preferencias.avisar_version !== false ? 'checked' : ''}></label>
+    ${nada('Las copias programadas se hacen aunque el programa esté cerrado, con la sesión de Windows iniciada.')}</div>
     <div class="caja"><h2>Velocidad</h2>
       <label class="campo">No pasar de<select id="limite">${[[0, 'Sin límite'], [250, '250 KB/s'], [500, '500 KB/s'], [1000, '1 MB/s'], [2000, '2 MB/s'], [5000, '5 MB/s']].map(([v, n]) => `<option value="${v}" ${preferencias.limite === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <div class="par" id="franja" ${preferencias.limite ? '' : 'hidden'}><label class="campo">Solo desde<input type="time" id="franja_desde" value="${esc(preferencias.franja_desde || '')}"></label><label class="campo">hasta<input type="time" id="franja_hasta" value="${esc(preferencias.franja_hasta || '')}"></label></div>
-      <p class="quieta">Para no saturar la línea de la oficina. Sin horas, el límite vale siempre.</p></div>
-    <div class="caja entera"><ul class="filas-a">
-    <li class="ancha"><b>Apariencia</b><div class="elige" role="group" aria-label="Apariencia">${[['sistema', 'Como Windows'], ['claro', 'Clara'], ['oscuro', 'Oscura'], ['azul', 'Azul']].map(([v, n]) => `<button type="button" data-tema="${v}" aria-pressed="${preferencias.tema === v}">${n}</button>`).join('')}</div></li></ul></div>
+      <p class="quieta">Para no saturar la línea de la oficina.</p></div>
+    <div class="caja"><h2>Apariencia</h2><div class="elige" role="group" aria-label="Apariencia">${[['sistema', 'Windows'], ['claro', 'Clara'], ['oscuro', 'Oscura'], ['azul', 'Azul']].map(([v, n]) => `<button type="button" data-tema="${v}" aria-pressed="${preferencias.tema === v}">${n}</button>`).join('')}</div></div>
     </div><p class="error" id="fallo" role="alert" hidden></p>`);
   if (aviso) error($('fallo'), aviso);
   pintaEspacio();
@@ -897,6 +980,7 @@ async function ajustesPrograma(aviso) {
   };
 }
 
+let discosVistos = '';  // lo último calculado: se enseña al momento mientras se recuenta
 // una barra por disco: lo que ocupan las copias, el resto y lo libre
 async function pintaEspacio() {
   const {discos} = await api.espacio();
@@ -910,6 +994,7 @@ async function pintaEspacio() {
       <ul class="clave-disco">${partes.map(p => `<li><i class="${p[0]}" aria-hidden="true"></i>${p[1]} <b>${pesa(p[2])}</b></li>`).join('')}</ul>
       ${d.buzones.length ? `<ul class="barras">${d.buzones.slice(0, 8).map(b => `<li><button type="button" data-ficha="${b.id}"><span>${esc(b.correo)}</span><span><i style="width:${b.bytes / tope * 100}%"></i></span><span>${pesa(b.bytes)}</span></button></li>`).join('')}</ul>` : ''}`;
   }).join('') || '<p class="quieta">Todavía no hay copias.</p>';
+  discosVistos = $('discos').innerHTML;
 }
 
 const PREGUNTAS = [

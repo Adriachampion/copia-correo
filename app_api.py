@@ -583,6 +583,8 @@ class Api(extras_api.Extras):
                 validos[k] = str(cambios[k])
         if isinstance(cambios.get("avisar_version"), bool):
             validos["avisar_version"] = cambios["avisar_version"]
+        if isinstance(cambios.get("explorador"), bool):
+            validos["explorador"] = cambios["explorador"]
         if isinstance(cambios.get("bandeja"), bool):
             validos["bandeja"] = cambios["bandeja"]
         if isinstance(cambios.get("plegadas"), list):
@@ -1614,6 +1616,40 @@ class Api(extras_api.Extras):
                              bool(datos.get("dentro")), lambda: turno == self._busqueda,
                              bool(datos.get("adjuntos")),
                              datos.get("anio") if isinstance(datos.get("anio"), int) else 0)
+
+    def buscar_todo(self, datos):
+        """Lo mismo que «buscar», en todas las copias a la vez. Las carpetas las pone
+        la app, no la pantalla, y dice qué copias no se han podido mirar."""
+        self._busqueda = turno = getattr(self, "_busqueda", 0) + 1
+        vigente = lambda: turno == self._busqueda
+        solo = str(datos.get("id", ""))
+        limite = datos.get("limite")
+        limite = limite if isinstance(limite, int) and limite > 0 else 100
+        anio = datos.get("anio") if isinstance(datos.get("anio"), int) else 0
+        copias = [(b["id"], b["correo"], bz.carpeta_de(b), b.get("ultima")) for b in bz.cargar()]
+        copias += [(i["id"], i["correo"], Path(i["carpeta"]), True) for i in self._importados()]
+        total, anios, correos, faltan = 0, set(), [], []
+        for ident, correo, carpeta, hecha in copias:
+            if (solo and ident != solo) or not vigente():
+                continue
+            origen = ruta_larga(str(carpeta))
+            try:
+                if not any(origen.glob("*/carpeta.json")):
+                    if hecha:  # sin ninguna copia todavía no es un fallo
+                        faltan.append(correo)
+                    continue
+                r = buscar.buscar(origen, str(datos.get("texto", "")), "", bool(datos.get("borrados")),
+                                  limite, bool(datos.get("dentro")), vigente,
+                                  bool(datos.get("adjuntos")), anio)
+            except OSError:
+                faltan.append(correo)
+                continue
+            total += r["total"]
+            anios |= set(r["anios"])
+            correos += [dict(c, id=ident, buzon=correo) for c in r["correos"]]
+        correos.sort(key=lambda c: c["fecha"], reverse=True)
+        return {"total": total, "anios": sorted(anios, reverse=True),
+                "correos": correos[:limite], "faltan": faltan}
 
     def ver(self, datos):
         try:

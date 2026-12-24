@@ -92,6 +92,11 @@ class Falsa:
             {"dir": "INBOX_1", "carpeta": "Entrada", "clave": "7-1", "borrado": True,
              "fecha": "2026-03-12T10:00", "de": "<img src=x onerror=alert(1)>", "asunto": "Factura"}]}
 
+    def buscar_todo(self, datos):
+        r = self.buscar(datos)
+        return {"total": r["total"], "faltan": [], "anios": [], "correos": [
+            dict(c, id="a1", buzon="carmen@mitienda.es") for c in r["correos"]]}
+
     def restaurar(self, datos):
         self.trabajo = {"activo": False, "tipo": "restauracion", "correo": datos["correo"],
                         "resultado": {"estado": "fallo", "problemas": ["No hay internet."]}}
@@ -138,7 +143,7 @@ def escenas(falsa, mira, haz):
     r["26"] = mira("q('.pendiente').textContent")
     haz("q('.pendiente [data-ficha]').click()")
     r["26b"] = mira("[visible(q('#nueva')), todos('#arregla button').map(b=>b.textContent)]")
-    haz("q('[data-pestana=mas]').click()")
+    haz("q('[data-pestana=espacio]').click()")
     r["30"] = mira("(()=>{const v=q('.volver').getBoundingClientRect(), x=q('#quitar')"
                    ".getBoundingClientRect(); return [Math.abs(x.top-v.top), q('#quitar').className]})()")
     inicio(buzones=[buzon("interrumpida", tiene_clave=False)])
@@ -148,9 +153,10 @@ def escenas(falsa, mira, haz):
     inicio(buzones=[buzon(), buzon(id="a2", correo="ventas@mitienda.es")])
     ir("buzones")
     ir("buscar")
-    haz("q('[data-accion=buscar][data-id=a2]').click()")
+    haz("q('#correos input').click(); q('#recuperar').click()")
     haz("q('[data-accion=volver]').click()")
     r["33"] = mira("q('h1').textContent")
+    haz("q('#correos input').click()")  # se desmarca para las pruebas de después
     ir("ayuda")
     r["32"] = mira("[q('#enviar-opinion').textContent, q('#escribir').textContent]")
     alta()
@@ -282,9 +288,9 @@ def nuevas(falsa, mira, haz):
     haz("buzones()")
     haz("q('li.buzon[data-ficha=a1] [data-marca]').click()")
     r["casilla"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
-    haz("q('li.buzon[data-ficha=a2] small.estado').dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}))")
+    haz("q('li.buzon[data-ficha=a2] .pildoras').dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}))")
     r["ctrl"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
-    haz("q('li.buzon[data-ficha=a1] small.estado').click()")
+    haz("q('li.buzon[data-ficha=a1] .pildoras').click()")
     r["clic"] = mira("[!!q('.pestanas'), lista_.marcados.size]")
     haz("lista_.marcados.clear()")
     haz("ficha('a1')")
@@ -424,7 +430,7 @@ class Ventana(unittest.TestCase):
         self.assertTrue(self.visto("31"))
 
     def test_33_volver_de_un_buzon_buscado_vuelve_a_buscar(self):
-        self.assertEqual("Consultar correo", self.visto("33"))
+        self.assertEqual("Consultar", self.visto("33"))
 
     def test_32_los_botones_dicen_que_abren_el_correo(self):
         for texto in self.visto("32"):
