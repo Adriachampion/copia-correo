@@ -158,11 +158,18 @@ def _conectar(ruta_db):
     ruta_db = Path(ruta_db)
     ruta_db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(ruta_db), timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    con.execute("PRAGMA synchronous=NORMAL")
-    con.executescript(ESQUEMA)
-    return con
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.executescript(ESQUEMA)
+        return con
+    except Exception:
+        try:
+            con.close()
+        except Exception:
+            pass
+        raise
 
 
 def _version_db(con):
