@@ -1,6 +1,12 @@
 """Lo que salió de la mesa redonda: fallos serios, buscar en la copia y copiar todos."""
 import json
+import mailbox
+import shutil
+import tempfile
 import unittest
+from email.message import EmailMessage
+from pathlib import Path
+from unittest import mock
 
 import buscar
 import buzones as bz
@@ -110,12 +116,73 @@ class Copia(test_app.Aplicacion):
         self.copiar(ident)
         self.assertEqual(1, self.api.buscar({"carpeta": carpeta, "borrados": True})["total"])
 
+    def test_buscar_dentro_del_texto_y_pedir_mas(self):
+        ident = self.copiado(HTML, correo(2), correo(3))
+        carpeta = str(self.carpeta(ident))
+        self.assertEqual(0, self.api.buscar({"carpeta": carpeta, "texto": "adios"})["total"])
+        self.assertEqual(1, self.api.buscar({"carpeta": carpeta, "texto": "adios", "dentro": True})["total"])
+        r = self.api.buscar({"carpeta": carpeta, "limite": 2})
+        self.assertEqual((3, 2), (r["total"], len(r["correos"])))
+
+    def test_exportar_a_mbox_sin_pisar_ni_partir_correos(self):
+        ident = self.copiado(b"Subject: uno\r\n\r\nHola\r\nFrom aqui\r\n>From alli\r\n", correo(2))
+        datos = {"carpeta": str(self.carpeta(ident))}
+        destino = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, destino)
+        for _ in range(2):
+            r = self.api.exportar_mbox(datos, str(destino))
+            self.assertEqual((2, 0), (r["correos"], r["fallos"]))
+        self.assertEqual(["Entrada (2).mbox", "Entrada.mbox"],
+                         sorted(p.name for p in destino.iterdir() if p.name.startswith("Entrada")))
+        caja = mailbox.mbox(destino / "Entrada.mbox")
+        self.addCleanup(caja.close)
+        self.assertEqual(["uno", "m2"], sorted((m["Subject"] for m in caja), key=len, reverse=True))
+        crudo = (destino / "Entrada.mbox").read_bytes()
+        self.assertIn(b"\n>From aqui\n>>From alli\n", crudo)
+        self.assertEqual([], self.api.estado_exportar())
+
     def test_ver_un_correo_solo_da_texto(self):
         ident = self.copiado(HTML)
         carpeta = str(self.carpeta(ident))
         m = self.api.buscar({"carpeta": carpeta})["correos"][0]
         c = self.api.ver({"carpeta": carpeta, "dir": m["dir"], "clave": m["clave"]})
         self.assertEqual("Hola & adios", c["texto"])
+
+    def test_formato_adjuntos_y_abrir_una_copia(self):
+        png = b"\x89PNG\r\n\x1a\n" + bytes(20)
+        m = EmailMessage()
+        m["Subject"] = "con adjuntos"
+        m.set_content("texto")
+        m.add_alternative('<p>Con <b>formato</b> <img src="cid:logo"></p>', subtype="html")
+        m.get_payload()[1].add_related(png, "image", "png", cid="<logo>")
+        m.add_attachment(png, "image", "png", filename="../../foto.png")
+        m.add_attachment(b"MZ", "application", "octet-stream", filename="virus.exe")
+        m.add_attachment(b"<svg onload=x>", "image", "png", filename="mentira.png")
+        ident = self.copiado(m.as_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        carpeta = str(self.carpeta(ident))
+        r = self.api.abrir_copia(carpeta)
+        self.assertEqual([carpeta], [c["carpeta"] for c in r["copias"]])
+        self.assertEqual([carpeta], [c["carpeta"] for c in self.api.abrir_copia(str(Path(carpeta).parent))["copias"]])
+        h = self.api.buscar({"carpeta": carpeta})["correos"][0]
+        quien = {"carpeta": carpeta, "dir": h["dir"], "clave": h["clave"]}
+        c = self.api.ver(quien)
+        self.assertIn("<b>formato</b>", c["html"])
+        self.assertTrue(c["imagenes"]["logo"].startswith("data:image/png;base64,"))
+        self.assertEqual(["../../foto.png", "virus.exe", "mentira.png"], [a["nombre"] for a in c["adjuntos"]])
+        self.assertEqual([True, False, False], [bool(a["imagen"]) for a in c["adjuntos"]])
+        destino = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, destino)
+        primero = Path(self.api.guardar_adjunto({**quien, "n": 0}, str(destino))["archivo"])
+        self.assertEqual((destino, png), (primero.parent, primero.read_bytes()))
+        with mock.patch("os.startfile") as abrir:
+            self.assertIn("error", self.api.abrir_adjunto({**quien, "n": 1}))
+            self.assertIn("error", self.api.abrir_adjunto({**quien, "n": 9}))
+            abrir.assert_not_called()
+            self.assertEqual({}, self.api.abrir_adjunto({**quien, "n": 0}))
+            abierto = Path(abrir.call_args[0][0])
+        self.addCleanup(shutil.rmtree, abierto.parent)
+        self.assertEqual(png, abierto.read_bytes())
+        self.assertIn("error", self.api.abrir_copia(str(destino)))
 
     def test_no_se_lee_nada_que_no_este_en_la_copia(self):
         ident = self.copiado(correo(1))

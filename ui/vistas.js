@@ -162,7 +162,7 @@ function portada() {
     <h1>Guarda una copia de tu <em>correo</em></h1>
     <p class="sub">Se queda en tu ordenador. Puedes recuperarla cuando quieras.</p>
     <div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div>
-    <p class="pie"><button class="enlace" data-accion="restaurar">Recuperar una copia que ya tengo</button> <button class="enlace" data-accion="importar">Importar de Outlook u otro programa</button></p></div>`);
+    <p class="pie"><button class="enlace" data-accion="restaurar">Recuperar una copia que ya tengo</button> <button class="enlace" data-accion="abrircopia">Ver una copia</button> <button class="enlace" data-accion="importar">Importar de Outlook u otro programa</button></p></div>`);
 }
 
 /* ---- Inicio ---- */
@@ -740,7 +740,7 @@ async function buscar(id) {
   vuelta = {vista: 'buscar'};  // «Volver» desde un buzón trae aquí
   pinta(`${titulo('Buscar', '', 'Encuentra un correo o un adjunto en tus copias, aunque ya no esté en el buzón.')}<div class="caja">${datos.buzones.length ? `<p>¿En qué buzón?</p><ul class="filas-a">${datos.buzones.map(b => `<li><button type="button" class="quien-es" data-accion="buscar" data-id="${b.id}"><b>${esc(b.correo)}</b><small>${esc(b.etiqueta || b.proveedor || b.servidor)}</small></button></li>`).join('')}</ul>`
     : '<p>Aquí podrás buscar cualquier correo de tus copias.</p><div class="fila centro"><button class="btn naranja" data-accion="nuevo">Añadir buzón</button></div>'}</div>${listaImportados()}
-    <p class="pie"><button type="button" class="enlace" data-accion="importar">Importar correo de un archivo</button></p>`);
+    <p class="pie"><button type="button" class="enlace" data-accion="abrircopia" data-tip="Una copia hecha en otro ordenador o guardada en un NAS">Abrir una copia</button> <button type="button" class="enlace" data-accion="abrirarchivo">Abrir un PST</button> <button type="button" class="enlace" data-accion="importar">Importar correo de un archivo</button></p>`);
 }
 
 async function recuperar() {

@@ -101,6 +101,39 @@ textarea { display: block; width: 100%; font: inherit; margin-top: 6px; padding:
 .motivo { margin: 6px 0 0; font-size: var(--t-menor); color: var(--tb-gray-700); overflow-wrap: anywhere; }
 .aparte { margin-top: 28px; text-align: center; }
 .btn.peligro { background: none; color: var(--tb-error); border: 1px solid var(--tb-error); padding: 8px 18px; font-size: var(--t-menor); }
+/* visor de la copia: carpetas, correos y lectura, cada columna con su desplazamiento */
+.pantalla.visor-p { max-width: 1500px; }
+.visor { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; height: calc(100vh - 210px); min-height: 420px; }
+.visor > * { overflow: auto; margin: 0; min-width: 0; }
+.visor .lectura { display: none; }
+.visor .barra { position: sticky; bottom: 0; }
+.lateral { padding: 10px; }
+.lateral > .enlace { margin-top: 10px; text-align: left; font-size: var(--t-menor); }
+.lateral > .quieta { font-size: var(--t-menor); overflow-wrap: anywhere; }
+.arbol button { display: flex; gap: 6px; justify-content: space-between; align-items: baseline; width: 100%; border: 0; border-radius: 10px; background: none; padding: 7px 8px 7px calc(8px + var(--hondo, 0) * 14px); font: inherit; font-size: var(--t-menor); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.arbol button:hover { background: var(--tb-gray-100); }
+.arbol button[aria-current] { background: var(--tb-ts-blue-soft); font-weight: 700; }
+.arbol small { color: var(--tb-gray-600); flex: none; }
+.correos button[aria-current] { background: var(--tb-ts-blue-soft); border-radius: 8px; }
+#l-asunto { font-size: var(--t-base, 1.1rem); overflow-wrap: anywhere; }
+#l-datos, #l-texto { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: var(--t-menor); }
+#l-datos { color: var(--tb-gray-600); }
+#l-texto { margin-top: 12px; }
+.hoja { width: 100%; height: 56vh; border: 0; border-radius: 10px; background: #fff; margin-top: 10px; }
+#dlg-correo { width: min(780px, 94vw); max-width: 94vw; }
+.adjuntos { list-style: none; margin: 8px 0; padding: 0; text-align: left; max-height: 22vh; overflow: auto; }
+.adjuntos li { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: var(--t-menor); }
+.adjuntos span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.adjuntos small { color: var(--tb-gray-600); margin-left: 8px; }
+.adjuntos img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; flex: none; }
+@media (min-width: 1100px) {
+  .visor { grid-template-columns: 210px minmax(0, 1fr) minmax(0, 1.35fr); }
+  .visor .lectura { display: block; }
+}
+@media (max-width: 640px) {
+  .visor { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .lateral { max-height: 200px; }
+}
 .correos { list-style: none; margin: 10px 0 0; padding: 0; }
 .correos li { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-top: 1px solid rgba(17,34,51,.1); }
 .correos input { margin-top: 4px; flex: none; }

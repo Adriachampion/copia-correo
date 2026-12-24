@@ -15,6 +15,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
+import buscar
 import copia_correo as cc
 
 LOTE = 200
@@ -49,10 +50,27 @@ def liberados(carpeta):
     return salida
 
 
+def direccion(de):
+    """La dirección de un «De:», en minúsculas; vacía si no se sabe. La última
+    entre ángulos: el nombre visible puede llevar otra para despistar."""
+    angulos = re.findall(r"<([^<>\s]+@[^<>\s]+)>", de)
+    sueltas = angulos or re.findall(r"[^\s<>,;:()\[\]\"']+@[^\s<>,;:()\[\]\"']+", de)
+    return sueltas[-1].casefold() if sueltas else ""
+
+
+def remitentes(carpeta, indice, claves):
+    """{clave: dirección} según la copia; las copias antiguas se leen una vez."""
+    mirar = [(c, indice[c], False) for c in claves if c in indice]
+    with ThreadPoolExecutor(16) as hilos:
+        cabeceras = buscar._de_la_carpeta(carpeta, mirar, hilos)
+    return {c: direccion(str(d.get("de", ""))) if d else ""
+            for (c, _, _), d in zip(mirar, cabeceras)}
+
+
 def inventario(origen):
     """Lo que hay en el servidor según la última copia, sin conectarse.
 
-    Cada correo es [instante o None, bytes, leído, destacado, clave]."""
+    Cada correo es [instante o None, bytes, leído, destacado, clave, remitente]."""
     salida = []
     for meta in sorted(origen.glob("*/carpeta.json")):
         datos = _leer_json(meta, None)
@@ -62,14 +80,16 @@ def inventario(origen):
         indice = cc.leer_indice(meta.parent)
         marcas = _leer_json(meta.parent / "marcas.json", {})
         correos = []
-        for clave in _leer_json(meta.parent / "presentes.json", []):
+        presentes = _leer_json(meta.parent / "presentes.json", [])
+        de = remitentes(meta.parent, indice, presentes)
+        for clave in presentes:
             ficha = indice.get(clave)
             if not ficha:
                 continue
             flags = str(marcas.get(clave, ficha["flags"])).lower().split()
             momento = cc.instante(str(ficha["fecha"]))
             correos.append([momento if isinstance(momento, float) else None, ficha["bytes"],
-                            "\\seen" in flags, "\\flagged" in flags, clave])
+                            "\\seen" in flags, "\\flagged" in flags, clave, de.get(clave, "")])
         nombre = cc.utf7_imap(str(datos.get("nombre_imap", meta.parent.name)))
         nombre = "Entrada" if nombre.upper() == "INBOX" else re.sub(r"(?i)^INBOX[./]", "", nombre)
         borradores = (datos.get("uso") == "\\drafts"
@@ -87,14 +107,20 @@ def filtro(datos):
     antes = datos.get("antes")
     if not todos and (not isinstance(antes, (int, float)) or isinstance(antes, bool)):
         raise ValueError("falta la fecha")
+    remitente = datos.get("remitente") or ""
+    if not isinstance(remitente, str):  # un filtro que no se entiende no puede ampliar el borrado
+        raise ValueError("remitente no válido")
     return {"todos": todos, "antes": None if todos else float(antes),
             "carpetas": {str(c) for c in datos.get("carpetas") or ()},
             "solo_leidos": datos.get("solo_leidos") is True,
             "conservar_destacados": datos.get("conservar_destacados") is not False,
-            "minimo": max(0, int(datos.get("minimo") or 0))}
+            "minimo": max(0, int(datos.get("minimo") or 0)),
+            "remitente": remitente.strip().casefold()}
 
 
-def pasa(f, momento, leido, destacado, octetos):
+def pasa(f, momento, leido, destacado, octetos, remitente=""):
+    if f["remitente"] and remitente != f["remitente"]:
+        return False
     if octetos < f["minimo"]:
         return False
     if f["solo_leidos"] and not leido:
@@ -110,7 +136,7 @@ def elegidos(origen, f):
     salida = {}
     for carpeta in inventario(origen):
         if carpeta["dir"] in f["carpetas"]:
-            claves = {c[4] for c in carpeta["correos"] if pasa(f, c[0], c[2], c[3], c[1])}
+            claves = {c[4] for c in carpeta["correos"] if pasa(f, c[0], c[2], c[3], c[1], c[5])}
             if claves:
                 salida[carpeta["dir"]] = claves
     return salida
@@ -186,6 +212,8 @@ def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas):
         os.fsync(archivo.fileno())
     uids = [u for u in presentes if f"{validez}-{u}" in claves]
     fichas = buzon.fichas(uids) if uids else {}
+    # el remitente sale de la copia; más abajo se comprueba que es el mismo correo
+    de = remitentes(carpeta, indice, [f"{validez}-{u}" for u in uids]) if f["remitente"] else {}
     candidatos = []
     for uid in uids:
         clave = f"{validez}-{uid}"
@@ -197,7 +225,8 @@ def _seguros(buzon, carpeta, claves, f, validez, presentes, vistas):
         flags = ahora["flags"].lower().split()  # las marcas de este momento, no las de la copia
         momento = cc.instante(ahora["fecha"])
         momento = momento if isinstance(momento, float) else None
-        if pasa(f, momento, "\\seen" in flags, "\\flagged" in flags, ficha["bytes"]):
+        if pasa(f, momento, "\\seen" in flags, "\\flagged" in flags, ficha["bytes"],
+                de.get(clave, "")):
             candidatos.append((uid, clave, ficha, ahora))
     huellas = cc.huellas_por_uid(buzon, [c[0] for c in candidatos])
     with ThreadPoolExecutor(16) as hilos:

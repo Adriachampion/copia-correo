@@ -208,6 +208,19 @@ class Pruebas(unittest.TestCase):
         self.assertEqual({"EXAMINE"}, set(self.origen.ordenes))
         self.assertEqual((3, sum(map(len, cuerpos)), []), cc.verificar(self.tmp))
 
+    def test_mismo_numero_en_varias_carpetas_copiando_a_la_vez(self):
+        # el número lo pone el servidor y solo es único dentro de su carpeta
+        nombres = ["INBOX", "INBOX.Uno", "INBOX.Dos"]
+        for i, nombre in enumerate(nombres):
+            self.origen.carpetas[nombre] = [(correo(f"{i}-{n}"), "", FECHA) for n in range(60)]
+        with mock.patch.object(cc, "LOTE_MENSAJES", 3):  # muchos lotes repartidos entre conexiones
+            self.assertTrue(self.copiar()["completo"])
+        for i, nombre in enumerate(nombres):
+            (carpeta,) = self.tmp.rglob(nombre.replace(".", "?") + "_*")
+            self.assertEqual({f"7-{n + 1}.eml": correo(f"{i}-{n}") for n in range(60)},
+                             {p.name: p.read_bytes() for p in carpeta.glob("*.eml")}, nombre)
+        self.assertEqual([], cc.verificar(self.tmp)[2])
+
     def test_repetir_solo_baja_lo_que_falta_y_conserva_lo_borrado(self):
         self.copiar()
         next(self.tmp.rglob("7-1.eml")).write_bytes(b"cortado")

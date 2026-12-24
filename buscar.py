@@ -1,11 +1,14 @@
 """Buscar dentro de una copia. Las cabeceras las anota la copia en el índice; las
 de copias antiguas se leen del .eml una vez y quedan en cabeceras.json (se puede
 borrar). Nunca enseña el HTML de un correo, solo su texto."""
+import base64
 import email
 import email.policy
 import html
 import json
+import os
 import re
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -128,13 +131,37 @@ def _cuando(ficha):
     return momento if isinstance(momento, float) else 0.0
 
 
-def buscar(origen, texto="", carpeta="", borrados=False, limite=100):
-    """Los correos cuyo remitente, destinatario o asunto tienen todas las palabras."""
+def _texto_de(crudo):
+    """(texto, adjuntos) de un correo; el HTML, solo como texto."""
+    m = email.message_from_bytes(crudo, policy=email.policy.default)
+    cuerpo = m.get_body(preferencelist=("plain", "html"))
+    texto = ""
+    if cuerpo is not None:
+        texto = cuerpo.get_content()
+        if cuerpo.get_content_subtype() == "html":
+            texto = _texto_de_html(texto)
+    return texto, [p.get_filename() or "sin nombre" for p in m.iter_attachments()]
+
+
+def _esta_dentro(ruta, cabecera, palabras):
+    """Las que no salen en remitente o asunto, ¿están en el texto?"""
+    try:
+        texto, adjuntos = _texto_de(ruta.read_bytes())
+    except Exception:  # un correo roto no para la búsqueda
+        return False
+    todo = cabecera + " " + _plano(" ".join([texto[:MAX_HTML], *adjuntos]))
+    return all(p in todo for p in palabras)
+
+
+def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=False,
+           vigente=lambda: True):
+    """Los correos cuyo remitente, destinatario o asunto (y, con «dentro», también el
+    texto) tienen todas las palabras. «vigente» deja abandonar una búsqueda vieja."""
     with ThreadPoolExecutor(16) as hilos:  # abrir es lo lento: el antivirus mira cada archivo
-        return _buscar(origen, texto, carpeta, borrados, limite, hilos)
+        return _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos)
 
 
-def _buscar(origen, texto, carpeta, borrados, limite, hilos):
+def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos):
     palabras = _plano(texto).split()
     hallados, carpetas = [], []
     for meta in sorted(origen.glob("*/carpeta.json")):
@@ -153,10 +180,29 @@ def _buscar(origen, texto, carpeta, borrados, limite, hilos):
                  if presentes is None or clave in presentes or ficha.get("sha256") not in siguen]
         if borrados:
             mirar = [m for m in mirar if m[2]]
+        if not vigente():
+            break
         cabeceras = _de_la_carpeta(meta.parent, mirar, hilos)
+        try:  # de una vez: preguntar archivo por archivo es muy lento en un NAS
+            estan = set(os.listdir(meta.parent))
+        except OSError:
+            estan = set()
+        faltan = []
         for (clave, ficha, borrado), datos in zip(mirar, cabeceras):
-            if datos and (meta.parent / f"{clave}.eml").is_file() and all(p in datos["_texto"] for p in palabras):
-                hallados.append((_cuando(ficha), directorio, nombre, clave, borrado, datos))
+            if not datos or f"{clave}.eml" not in estan:
+                continue
+            hallado = (_cuando(ficha), directorio, nombre, clave, borrado, datos)
+            if all(p in datos["_texto"] for p in palabras):
+                hallados.append(hallado)
+            elif dentro:
+                faltan.append(hallado)
+        for i in range(0, len(faltan), 64):
+            if not vigente():
+                break
+            tramo = faltan[i:i + 64]
+            hay = hilos.map(lambda h: _esta_dentro(meta.parent / f"{h[3]}.eml", h[5]["_texto"], palabras),
+                            tramo)
+            hallados += [h for h, si in zip(tramo, hay) if si]
     hallados.sort(key=lambda h: h[0], reverse=True)
     return {"total": len(hallados), "carpetas": carpetas, "correos": [
         {"dir": directorio, "carpeta": nombre, "clave": clave, "borrado": borrado,
@@ -175,23 +221,141 @@ def archivo(origen, carpeta, clave):
     return ruta if ruta.is_file() else None
 
 
+MAX_VISTA = 2_000_000   # letras de HTML que se enseñan
+MAX_IMAGENES = 8_000_000  # entre las incrustadas y las miniaturas de los adjuntos
+_FIRMAS = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"))
+
+
+def _como_imagen(datos):
+    """«data:» de una imagen, mirando su contenido y no lo que dice ser. Nunca SVG."""
+    tipo = next((t for firma, t in _FIRMAS if datos.startswith(firma)), "")
+    if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        tipo = "webp"
+    return f"data:image/{tipo};base64,{base64.b64encode(datos).decode('ascii')}" if tipo else ""
+
+
+def _contenido(parte):
+    """(nombre, bytes) de un adjunto; un correo adjunto sale como .eml."""
+    if parte.get_content_maintype() == "message":
+        return parte.get_filename() or "correo.eml", parte.get_content().as_bytes()
+    return parte.get_filename() or "sin nombre", parte.get_payload(decode=True) or b""
+
+
+def adjunto(origen, carpeta, clave, n):
+    """(nombre, bytes) del adjunto n de ese correo, o None."""
+    ruta = archivo(origen, carpeta, clave)
+    if not ruta or not isinstance(n, int) or n < 0:
+        return None
+    try:
+        m = email.message_from_bytes(ruta.read_bytes(), policy=email.policy.default)
+        for i, parte in enumerate(m.iter_attachments()):
+            if i == n:
+                return _contenido(parte)
+    except Exception:
+        pass
+    return None
+
+
+def _vista(m):
+    """(html, {cid: imagen}, adjuntos). El HTML va sin limpiar: lo limpia la pantalla,
+    con el analizador del navegador, y lo encierra en un marco sin permisos."""
+    cuerpo = m.get_body(preferencelist=("html",))
+    codigo = cuerpo.get_content()[:MAX_VISTA] if cuerpo is not None else ""
+    queda, imagenes, adjuntos = MAX_IMAGENES, {}, []
+    if "cid:" in codigo:
+        for parte in m.walk():
+            cid = str(parte.get("Content-ID", "")).strip(" <>")
+            if cid and parte.get_content_maintype() == "image":
+                datos = parte.get_payload(decode=True) or b""
+                if len(datos) <= queda and (dibujo := _como_imagen(datos)):
+                    imagenes[cid], queda = dibujo, queda - len(datos)
+    for parte in m.iter_attachments():
+        nombre, datos = _contenido(parte)
+        dibujo = _como_imagen(datos) if len(datos) <= queda else ""
+        queda -= len(datos) if dibujo else 0
+        adjuntos.append({"nombre": nombre, "bytes": len(datos), "imagen": dibujo})
+    return codigo, imagenes, adjuntos
+
+
 def leer(origen, carpeta, clave):
     ruta = archivo(origen, carpeta, clave)
     if not ruta:
         return None
     crudo = ruta.read_bytes()
-    texto, adjuntos = "", []
+    texto, adjuntos, codigo, imagenes = "", [], "", {}
     try:
-        m = email.message_from_bytes(crudo, policy=email.policy.default)
-        cuerpo = m.get_body(preferencelist=("plain", "html"))
-        if cuerpo is not None:
-            texto = cuerpo.get_content()
-            if cuerpo.get_content_subtype() == "html":
-                texto = _texto_de_html(texto)
-        adjuntos = [p.get_filename() or "sin nombre" for p in m.iter_attachments()]
+        texto = _texto_de(crudo)[0]
+        codigo, imagenes, adjuntos = _vista(email.message_from_bytes(crudo, policy=email.policy.default))
     except Exception:
-        texto = "No se puede mostrar este correo. Ábrelo con «Abrir archivo»."
+        texto = texto or "No se puede mostrar este correo. Ábrelo con «Abrir en mi programa de correo»."
     m = cc.cabecera_segura(crudo)
     return {"de": _campo(m, "From"), "para": _campo(m, "To"), "asunto": _campo(m, "Subject"),
-            "fecha": _campo(m, "Date"), "adjuntos": adjuntos,
+            "fecha": _campo(m, "Date"), "adjuntos": adjuntos, "html": codigo, "imagenes": imagenes,
             "texto": re.sub(r"\n(?:[^\S\n]*\n){2,}", "\n\n", texto[:MAX_HTML]).strip()[:20000]}
+
+
+# --- exportar a MBOX (un archivo por carpeta, para Thunderbird y otros) --------
+
+_DESDE = re.compile(rb"^(>*From )", re.M)
+
+
+def _para_mbox(crudo, marcas, momento):
+    """Un correo dentro de un mbox («mboxrd»): sus líneas «From » llevan «>» delante."""
+    cuerpo = _DESDE.sub(rb">\1", crudo.replace(b"\r\n", b"\n"))
+    marcas = marcas.lower().split()
+    estado = (1 if "\\seen" in marcas else 0) | (4 if "\\flagged" in marcas else 0)
+    return (f"From - {time.asctime(time.gmtime(momento))}\nX-Mozilla-Status: {estado:04x}\n".encode()
+            + cuerpo + (b"\n" if cuerpo.endswith(b"\n") else b"\n\n"))
+
+
+def _libre(destino, nombre):
+    """Nunca se pisa un archivo que ya estuviera."""
+    nombre = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ".", nombre).strip(" .")[:80] or "carpeta"
+    ruta, n = destino / f"{nombre}.mbox", 1
+    while ruta.exists():
+        n += 1
+        ruta = destino / f"{nombre} ({n}).mbox"
+    return ruta
+
+
+def exportar_mbox(origen, destino, carpeta="", progreso=lambda hechos, total: None):
+    """Da (archivos, correos, fallos). Sale lo mismo que se ve al buscar."""
+    tareas = []
+    for meta in sorted(origen.glob("*/carpeta.json")):
+        if carpeta and meta.parent.name != carpeta:
+            continue
+        indice = cc.leer_indice(meta.parent)
+        try:
+            presentes = set(json.loads((meta.parent / "presentes.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            presentes = None
+        try:
+            marcas = dict(json.loads((meta.parent / "marcas.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            marcas = {}
+        siguen = {f.get("sha256") for k, f in indice.items() if k in (presentes or ())} - {None}
+        correos = [(k, str(marcas.get(k, f.get("flags", ""))), _cuando(f)) for k, f in indice.items()
+                   if presentes is None or k in presentes or f.get("sha256") not in siguen]
+        if correos:
+            correos.sort(key=lambda c: c[2])
+            tareas.append((meta.parent, nombre_de_carpeta(meta), correos))
+    total, hechos, fallos, archivos = sum(len(t[2]) for t in tareas), 0, 0, 0
+    for directorio, nombre, correos in tareas:
+        final = _libre(destino, nombre)
+        a_medias = final.with_name(final.name + ".a-medias")
+        try:
+            with a_medias.open("wb") as salida:
+                for clave, flags, momento in correos:
+                    try:
+                        crudo = (directorio / f"{clave}.eml").read_bytes()
+                    except OSError:
+                        fallos += 1
+                    else:
+                        salida.write(_para_mbox(crudo, flags, momento))
+                    hechos += 1
+                    progreso(hechos, total)
+            a_medias.replace(final)
+        finally:
+            a_medias.unlink(missing_ok=True)
+        archivos += 1
+    return archivos, total - fallos, fallos

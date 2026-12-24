@@ -28,11 +28,13 @@ async function liberarEspacio(id) {
   const plan = await api.liberar_plan(id);
   if (plan.error) { await ficha(id); const e = $('e-' + id); if (e) error(e, plan.error); return; }
   if (!liberando || liberando.id !== id) {
-    liberando = {id, meses: 12, fecha: '', leidos: false, estrella: true, peso: 0,
+    liberando = {id, meses: 12, fecha: '', leidos: false, estrella: true, peso: 0, de: '',
       marcadas: new Set(plan.carpetas.filter(c => !c.borradores).map(c => c.dir))};
   }
   const f = liberando;
   const total = plan.carpetas.reduce((s, c) => s + c.correos.reduce((t, m) => t + m[1], 0), 0);
+  const quienes = new Map();
+  for (const c of plan.carpetas) for (const m of c.correos) if (m[5]) quienes.set(m[5], (quienes.get(m[5]) || 0) + 1);
   const chips = (nombre, opciones, valor) => opciones.map(([v, t]) =>
     `<label class="chip"><input type="radio" name="${nombre}" value="${v}" ${v === valor ? 'checked' : ''}><span>${t}</span></label>`).join('');
 
@@ -51,6 +53,9 @@ async function liberarEspacio(id) {
       <form class="tarjeta" id="filtros">
         <fieldset class="chips"><legend>¿Qué borramos del servidor?</legend>${chips('meses', PLAZOS, f.meses)}</fieldset>
         <label class="campo" id="c-fecha">Borrar lo anterior a<input type="date" id="fecha" value="${esc(f.fecha)}"></label>
+        <label class="campo">De un remitente<input type="search" id="de" list="remitentes" value="${esc(f.de)}" placeholder="Cualquiera: escribe para elegir" autocomplete="off" spellcheck="false"></label>
+        <datalist id="remitentes">${[...quienes].sort((a, c) => c[1] - a[1]).map(([d, n]) => `<option value="${esc(d)}">${plural(n, 'correo', 'correos')}</option>`).join('')}</datalist>
+        <p class="quieta" id="de-pista" hidden></p>
         <div class="cabecera"><b>Carpetas</b><button type="button" class="enlace" id="todas"></button></div>
         <ul class="filas">${plan.carpetas.map((c, i) => `<li><label class="check">
           <input type="checkbox" data-i="${i}" ${f.marcadas.has(c.dir) ? 'checked' : ''}><span>${esc(c.nombre)}</span><small id="n-${i}"></small></label>
@@ -66,6 +71,7 @@ async function liberarEspacio(id) {
 
   let elegidos = {n: 0, bytes: 0, carpetas: 0};
   const pasa = (m, corte) => (!f.leidos || m[2]) && !(f.estrella && m[3]) && m[1] >= f.peso * 1e6
+    && (!f.de || m[5] === f.de.trim().toLowerCase())
     && (f.meses === -1 || (corte !== null && m[0] !== null && m[0] < corte));
   const calcula = () => {
     const corte = antesDe(f), por = plan.carpetas.map(c => c.correos.filter(m => pasa(m, corte)));
@@ -79,6 +85,9 @@ async function liberarEspacio(id) {
       if (marcada && v.length) { elegidos.n += v.length; elegidos.bytes += pesos[i]; elegidos.carpetas++; }
     });
     const gana = elegidos.n ? tamano(elegidos.bytes) : '0 MB';
+    const suyos = quienes.get(f.de.trim().toLowerCase()) || 0;
+    $('de-pista').hidden = !f.de;
+    $('de-pista').textContent = suyos ? `Suyos hay ${plural(suyos, 'correo', 'correos')}; con los demás filtros se van ${miles(elegidos.n)}.` : 'Elige una dirección de la lista.';
     const [usado, limite] = plan.cuota || [total, total];
     const queda = Math.max(0, usado - elegidos.bytes);
     niveles(queda, Math.min(elegidos.bytes, usado), limite);
@@ -94,7 +103,7 @@ async function liberarEspacio(id) {
     $('todas').textContent = f.marcadas.size === plan.carpetas.length ? 'Desmarcar todas' : 'Marcar todas';
   };
   const elegido = () => ({todos: f.meses === -1, antes: antesDe(f), carpetas: [...f.marcadas],
-    solo_leidos: f.leidos, conservar_destacados: f.estrella, minimo: f.peso * 1e6});
+    solo_leidos: f.leidos, conservar_destacados: f.estrella, minimo: f.peso * 1e6, remitente: f.de.trim()});
 
   $('filtros').onsubmit = e => e.preventDefault();
   $('filtros').oninput = e => {
@@ -102,6 +111,7 @@ async function liberarEspacio(id) {
     if (c.name === 'meses') f.meses = +c.value;
     else if (c.name === 'peso') f.peso = +c.value;
     else if (c.id === 'fecha') f.fecha = c.value;
+    else if (c.id === 'de') f.de = c.value;
     else if (c.id === 'leidos') f.leidos = c.checked;
     else if (c.id === 'estrella') f.estrella = c.checked;
     else if (c.dataset.i) c.checked ? f.marcadas.add(plan.carpetas[c.dataset.i].dir) : f.marcadas.delete(plan.carpetas[c.dataset.i].dir);
@@ -121,7 +131,7 @@ async function liberarEspacio(id) {
       <small>${m.fecha ? esc(new Date(m.fecha * 1000).toLocaleDateString('es-ES')) + ' · ' : ''}${tamano(m.bytes)}</small></div></li>`).join('');
     $('dlg-muestra').showModal();
   };
-  $('seguir').onclick = () => confirmar(b, plan, elegido(), elegidos, f.meses === -1 && f.marcadas.size === plan.carpetas.length && !f.leidos && !f.peso);
+  $('seguir').onclick = () => confirmar(b, plan, elegido(), elegidos, f.meses === -1 && f.marcadas.size === plan.carpetas.length && !f.leidos && !f.peso && !f.de);
   calcula();
 }
 
@@ -181,7 +191,7 @@ function confirmar(b, plan, filtro, elegidos, entero) {
   const d = $('dlg-borrar'), boton = $('mantener');
   $('b-titulo').textContent = entero ? `¿Vaciar el buzón entero de ${plan.correo}?`
     : `¿Borrar ${plural(elegidos.n, 'correo', 'correos')} de ${plan.correo}?`;
-  $('b-texto').textContent = `${plural(elegidos.n, 'correo', 'correos')}, ${tamano(elegidos.bytes)} en ${plural(elegidos.carpetas, 'carpeta', 'carpetas')}. También desaparecerán del móvil, Outlook y el webmail.`;
+  $('b-texto').textContent = `${filtro.remitente ? 'Solo los de ' + filtro.remitente + ': ' : ''}${plural(elegidos.n, 'correo', 'correos')}, ${tamano(elegidos.bytes)} en ${plural(elegidos.carpetas, 'carpeta', 'carpetas')}. También desaparecerán del móvil, Outlook y el webmail.`;
   const ahora = async () => {
     let r = await api.liberar(b.id, filtro);
     if (r.falta_clave) {

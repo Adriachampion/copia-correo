@@ -66,6 +66,23 @@ class Liberar(base.Pruebas):
         self.assertEqual(1, balance["dudosos"])
         self.assertIn(1, self.quedan())
 
+    def test_solo_los_de_un_remitente(self):
+        def de(n, quien):
+            return (f"From: {quien}\r\n".encode() if quien else b"") + base.correo(n)
+        self.origen.carpetas["INBOX.Pub"] = [
+            (de(10, "Ofertas <Ofertas@Tienda.es>"), "", NUEVA),
+            (de(11, '"<ofertas@tienda.es>" <otro@x.es>'), "", NUEVA),  # el nombre despista
+            (de(12, "ofertas@tienda.es"), "", NUEVA),
+            (de(13, ""), "", NUEVA)]
+        self.copiar()
+        dirs = [c["dir"] for c in liberar.inventario(self.destino)]
+        f = self.filtro(todos=True, carpetas=dirs, remitente=" OFERTAS@tienda.es ")
+        self.assertEqual(2, self.liberar(f)["borrados"])
+        self.assertEqual([2, 4], self.quedan("INBOX.Pub"))
+        self.assertEqual([1, 2, 3, 4, 5], self.quedan())
+        self.assertRaises(ValueError, self.filtro, remitente=["ofertas@tienda.es"])
+        self.assertEqual({}, liberar.elegidos(self.destino, self.filtro(todos=True, remitente="nadie")))
+
     def test_marcas_de_ahora(self):
         claves = liberar.elegidos(self.destino, self.filtro())
         self.origen.carpetas["INBOX"][1] = (base.correo(2), "\\Flagged", VIEJA)

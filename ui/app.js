@@ -604,43 +604,106 @@ async function restaurar(id, previo) {
 
 /* ---- Buscar en la copia ---- */
 let hallazgo = null; // lo buscado y marcado, para no perderlo al volver
+let copiaAbierta = null; // una copia de otro, abierta solo para mirarla
+
+// sin configurar su buzón: se elige la carpeta y se lee lo que hay
+async function abrirCopia() {
+  const r = await api.abrir_copia();
+  if (r.error) return preguntar('No se puede abrir', r.error, 'Entendido');
+  if (!r.copias) return;
+  const abre = c => { copiaAbierta = {id: 'copia', ...c}; hallazgo = null; return explorar('copia'); };
+  if (r.copias.length === 1) return abre(r.copias[0]);
+  seccion('buscar');
+  vuelta = {vista: 'buscar'};
+  pinta(`${VOLVER}<h1>¿Qué <em>buzón</em>?</h1><div class="caja"><ul class="filas-a">${r.copias.map((c, i) => `<li><button type="button" class="quien-es" data-i="${i}"><b>${esc(c.correo)}</b><small>${esc(c.carpeta)}</small></button></li>`).join('')}</ul></div>`);
+  for (const boton of app.querySelectorAll('[data-i]')) boton.onclick = () => abre(r.copias[boton.dataset.i]);
+}
 
 async function explorar(id) {
   datos = await api.inicio();
   const archivo = (datos.importados || []).find(x => x.id === id);
-  const b = archivo || datos.buzones.find(x => x.id === id);
+  const b = (copiaAbierta && copiaAbierta.id === id ? copiaAbierta : null) || archivo || datos.buzones.find(x => x.id === id);
   if (!b) return inicio();
   seccion('buscar');
-  if (!hallazgo || hallazgo.id !== id) hallazgo = {id, texto: '', dir: '', borrados: false, marcados: new Set()};
+  if (!hallazgo || hallazgo.id !== id) hallazgo = {id, texto: '', dir: '', borrados: false, dentro: false, ver: 100, abierto: '', marcados: new Set()};
   const h = hallazgo;
   if (vuelta.vista !== 'explorar') h.desde = vuelta;
   vuelta = h.desde || {vista: 'inicio'};
-  pinta(`${VOLVER}<h1>Busca en tu <em>copia</em></h1>${quien(b.correo)}
-    <div class="tarjeta">
-      <label class="campo">Buscar<input type="search" id="texto" value="${esc(h.texto)}" placeholder="Persona, dirección o asunto" autocomplete="off" spellcheck="false"></label>
-      <label class="campo">Carpeta<select id="dir"><option value="">Todas las carpetas</option></select></label>
-      <label class="check"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}> Solo los que ya no están en el buzón</label>
-      <p class="quieta" id="cuantos" role="status">Leyendo la copia… La primera vez puede tardar.</p>
-      <button class="enlace" id="entera" hidden></button>
-      <ul class="correos" id="correos"></ul>
-      <p class="error" id="fallo" role="alert" hidden></p>
-      <div class="barra" id="barra" hidden><span id="marcados"></span><button class="btn naranja" id="recuperar">Recuperar</button></div>
+  pinta(`${VOLVER}<h1>Tu correo <em>guardado</em></h1>${quien(b.correo)}
+    <div class="visor">
+      <div class="tarjeta lateral">
+        <nav class="arbol" id="arbol" aria-label="Carpetas"></nav>
+        <button type="button" class="enlace" id="mbox" data-tip="Un archivo por carpeta, para Thunderbird y otros programas">Exportar a MBOX</button>
+        <p class="quieta" id="mbox-estado" role="status"></p>
+        <button type="button" class="enlace" data-accion="abrircopia" data-tip="Una copia hecha en otro ordenador o guardada en un NAS">Abrir otra copia</button>
+        <button type="button" class="enlace" data-accion="abrirarchivo" data-tip="Outlook (PST u OST), MBOX o EML. Cierra Outlook antes">Abrir un PST</button>
+      </div>
+      <section class="tarjeta">
+        <label class="campo">Buscar<input type="search" id="texto" value="${esc(h.texto)}" placeholder="Persona, dirección o asunto" autocomplete="off" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}> Buscar también dentro del texto (tarda más)</label>
+        <label class="check"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}> Solo los que ya no están en el buzón</label>
+        <p class="quieta" id="cuantos" role="status">Leyendo la copia… La primera vez puede tardar.</p>
+        <button class="enlace" id="entera" hidden></button>
+        <ul class="correos" id="correos"></ul>
+        <button class="btn claro ancho" id="mas" hidden>Ver más</button>
+        <p class="error" id="fallo" role="alert" hidden></p>
+        <div class="barra" id="barra" hidden><span id="marcados"></span><button class="btn naranja" id="recuperar">Recuperar</button></div>
+      </section>
+      <section class="tarjeta lectura" id="lectura">
+        <p class="quieta" id="l-nada">Pulsa un correo para leerlo aquí.</p>
+        <div id="l-correo" hidden>
+          <h2 id="l-asunto"></h2><p id="l-datos"></p>
+          <ul class="adjuntos" id="l-adjuntos"></ul>
+          <div class="fila"><button class="btn naranja mini" id="l-restaurar">Recuperar este correo</button><button class="btn claro mini" id="l-abrir">Abrir en mi programa de correo</button></div>
+          <p class="error" id="l-fallo" role="alert" hidden></p>
+          <div id="l-texto" tabindex="0"></div>
+          <p class="quieta" id="l-aviso" hidden></p>
+          <iframe id="l-html" class="hoja" sandbox="" referrerpolicy="no-referrer" aria-label="El correo" hidden></iframe>
+        </div>
+      </section>
     </div>`);
-  let turno = 0, espera;
+  app.querySelector('.pantalla').classList.add('visor-p');
+  let turno = 0, espera, vistos = [];
   const barra = () => {
     $('barra').hidden = !h.marcados.size;
     $('marcados').textContent = plural(h.marcados.size, 'correo marcado', 'correos marcados');
   };
   const restaurarEstos = (solo, cuantos) => restaurarDe(b, solo, cuantos);
+  const senalar = () => {
+    for (const fila of $('correos').querySelectorAll('button')) {
+      const m = vistos[fila.dataset.i];
+      fila.toggleAttribute('aria-current', m.dir + '/' + m.clave === h.abierto);
+    }
+  };
+  const abrir = async i => {
+    const m = vistos[i];
+    h.abierto = m.dir + '/' + m.clave;
+    senalar();
+    await abrirCorreo(b, m);
+  };
+  const arbol = carpetas => {
+    const orden = [...carpetas].sort((x, y) => (x.nombre !== 'Entrada') - (y.nombre !== 'Entrada') || x.nombre.localeCompare(y.nombre, 'es'));
+    const todas = carpetas.reduce((s, c) => s + c.n, 0), nombres = orden.map(c => c.nombre);
+    const fila = (dir, nombre, n, hondo) => `<button type="button" data-dir="${esc(dir)}" ${dir === h.dir ? 'aria-current="true"' : ''} style="--hondo:${hondo}"><span>${esc(nombre)}</span><small>${miles(n)}</small></button>`;
+    $('arbol').innerHTML = fila('', 'Todas las carpetas', todas, 0) + orden.map(c => {
+      // subcarpeta solo si la de arriba está en la lista: «Sr. Pérez» no es una
+      const padres = nombres.filter(p => c.nombre.startsWith(p + '/') || c.nombre.startsWith(p + '.'));
+      const padre = padres.sort((x, y) => y.length - x.length)[0];
+      return fila(c.id, padre ? c.nombre.slice(padre.length + 1) : c.nombre, c.n, padres.length);
+    }).join('');
+    for (const boton of $('arbol').querySelectorAll('button')) boton.onclick = () => { h.dir = boton.dataset.dir; h.ver = 100; busca(); };
+    $('mbox').textContent = h.dir ? 'Exportar esta carpeta a MBOX' : 'Exportar todo a MBOX';
+  };
   const busca = async () => {
     const mio = ++turno;
-    const r = await api.buscar({carpeta: b.carpeta, texto: h.texto, dir: h.dir, borrados: h.borrados});
+    const r = await api.buscar({carpeta: b.carpeta, texto: h.texto, dir: h.dir, borrados: h.borrados, dentro: h.dentro && !!h.texto, limite: h.ver});
     if (mio !== turno || !$('correos')) return;
     if (r.error) { $('cuantos').textContent = ''; return error($('fallo'), r.error); }
-    if ($('dir').options.length === 1) for (const c of r.carpetas) $('dir').add(new Option(`${c.nombre} (${miles(c.n)})`, c.id));
-    $('dir').value = h.dir;
-    $('cuantos').textContent = !r.total ? 'No hay nada con esas palabras.' : r.total > r.correos.length
-      ? `${miles(r.total)} correos; se ven los ${r.correos.length} más recientes.` : plural(r.total, 'correo', 'correos');
+    vistos = r.correos;
+    arbol(r.carpetas);
+    $('cuantos').textContent = !r.total ? (h.texto ? 'No hay nada con esas palabras.' : 'Aquí no hay correos.') : r.total > r.correos.length
+      ? `${miles(r.total)} correos, los más recientes primero.` : plural(r.total, 'correo', 'correos');
+    $('mas').hidden = r.total <= r.correos.length;
     const c = r.carpetas.find(x => x.id === h.dir);
     $('entera').hidden = !c || !c.n || !!h.texto || h.borrados;
     if (c) { $('entera').textContent = `Recuperar la carpeta entera (${miles(c.n)})`; $('entera').onclick = () => restaurarEstos([{dir: c.id}], c.n); }
@@ -649,19 +712,46 @@ async function explorar(id) {
       <button type="button" data-i="${i}"><b>${esc(m.de || '(sin remitente)')}</b><span>${esc(m.asunto || '(sin asunto)')}</span>
       <small>${m.fecha ? esc(new Date(m.fecha).toLocaleDateString('es-ES', {day: 'numeric', month: 'short', year: 'numeric'})) + ' · ' : ''}${esc(m.carpeta)}${m.borrado ? ' · ya no está en el buzón' : ''}</small></button></li>`).join('');
     for (const casilla of $('correos').querySelectorAll('input')) casilla.onchange = () => {
-      const m = r.correos[casilla.dataset.i], clave = m.dir + '/' + m.clave;
+      const m = vistos[casilla.dataset.i], clave = m.dir + '/' + m.clave;
       casilla.checked ? h.marcados.add(clave) : h.marcados.delete(clave);
       barra();
     };
-    for (const fila of $('correos').querySelectorAll('button')) fila.onclick = () => abrirCorreo(b, r.correos[fila.dataset.i]);
+    for (const fila of $('correos').querySelectorAll('button')) {
+      fila.onclick = () => abrir(fila.dataset.i);
+      fila.onkeydown = e => {  // flechas: pasar de un correo a otro
+        const paso = {ArrowDown: 1, ArrowUp: -1}[e.key];
+        const otra = paso && $('correos').querySelectorAll('button')[+fila.dataset.i + paso];
+        if (!otra) return;
+        e.preventDefault(); otra.focus(); if (anchaLectura()) abrir(otra.dataset.i);
+      };
+    }
+    senalar();
   };
-  $('texto').oninput = () => { h.texto = $('texto').value; clearTimeout(espera); espera = setTimeout(busca, 250); };
-  $('dir').onchange = () => { h.dir = $('dir').value; busca(); };
-  $('borrados').onchange = () => { h.borrados = $('borrados').checked; busca(); };
+  const escribir = () => { h.texto = $('texto').value; h.ver = 100; clearTimeout(espera); espera = setTimeout(busca, h.dentro ? 700 : 250); };
+  $('texto').oninput = escribir;
+  $('dentro').onchange = () => { h.dentro = $('dentro').checked; if (h.texto) { $('cuantos').textContent = 'Buscando…'; busca(); } };
+  $('borrados').onchange = () => { h.borrados = $('borrados').checked; h.ver = 100; busca(); };
+  $('mas').onclick = () => { h.ver += 200; busca(); };
+  $('mbox').onclick = async () => {
+    const estado = $('mbox-estado');
+    $('mbox').disabled = true;
+    estado.textContent = '';
+    const reloj = setInterval(async () => {
+      const [hechos, total] = await api.estado_exportar();
+      if (total && $('mbox').disabled) estado.textContent = `Exportando ${miles(hechos)} de ${miles(total)}…`;
+    }, 500);
+    const r = await api.exportar_mbox({carpeta: b.carpeta, dir: h.dir});
+    clearInterval(reloj);
+    $('mbox').disabled = false;
+    estado.textContent = r.error || (r.destino ? `${plural(r.correos, 'correo', 'correos')} en ${plural(r.archivos, 'archivo', 'archivos')}, en ${r.destino}.${r.fallos ? ` ${miles(r.fallos)} no se han podido leer.` : ''}` : '');
+  };
   $('recuperar').onclick = () => restaurarEstos([...h.marcados].map(x => { const [dir, clave] = x.split('/'); return {dir, clave}; }), h.marcados.size);
   barra();
   busca();
 }
+
+// con sitio, el correo se lee al lado; si no, en una ventana
+const anchaLectura = () => matchMedia('(min-width: 1100px)').matches;
 
 // de un archivo importado no se sabe el buzón: se restaura como «otra copia»
 async function restaurarDe(b, solo, cuantos) {
@@ -675,13 +765,68 @@ async function abrirCorreo(b, m) {
   const quien = {carpeta: b.carpeta, dir: m.dir, clave: m.clave};
   const c = await api.ver(quien);
   if (c.error) return error($('fallo'), c.error);
-  $('v-asunto').textContent = c.asunto || '(sin asunto)';
-  $('v-datos').textContent = `De: ${c.de}\nPara: ${c.para}\n${c.fecha}` + (c.adjuntos.length ? `\nAdjuntos: ${c.adjuntos.join(', ')}` : '');
-  $('v-texto').textContent = c.texto || '(sin texto)';
-  $('v-fallo').hidden = true;
-  $('v-abrir').onclick = async () => { const r = await api.abrir_correo(quien); if (r.error) error($('v-fallo'), r.error); };
-  $('v-restaurar').onclick = () => { $('dlg-correo').close(); restaurarDe(b, [{dir: m.dir, clave: m.clave}], 1); };
-  $('dlg-correo').showModal();
+  const lado = anchaLectura() && $('l-correo'), p = lado ? 'l-' : 'v-';
+  $(p + 'asunto').textContent = c.asunto || '(sin asunto)';
+  $(p + 'datos').textContent = `De: ${c.de}\nPara: ${c.para}\n${c.fecha}`;
+  adjuntosDe(p, quien, c.adjuntos);
+  const hoja = c.html ? hojaDe(c.html, c.imagenes || {}) : null;
+  $(p + 'texto').textContent = hoja ? '' : c.texto || '(sin texto)';
+  $(p + 'texto').hidden = !!hoja;
+  $(p + 'html').hidden = !hoja;
+  $(p + 'html').srcdoc = hoja ? hoja.html : '';
+  $(p + 'aviso').hidden = !hoja || !hoja.fuera;
+  $(p + 'aviso').textContent = 'Las imágenes de internet no se cargan: así quien lo envió no sabe que lo has abierto.';
+  $(p + 'fallo').hidden = true;
+  $(p + 'abrir').onclick = async () => { const r = await api.abrir_correo(quien); if (r.error) error($(p + 'fallo'), r.error); };
+  $(p + 'restaurar').onclick = () => { if (!lado) $('dlg-correo').close(); restaurarDe(b, [{dir: m.dir, clave: m.clave}], 1); };
+  if (!lado) return $('dlg-correo').showModal();
+  $('l-nada').hidden = true;
+  $('l-correo').hidden = false;
+  $('lectura').scrollTop = 0;
+}
+
+// el correo con su formato: sin nada que se ejecute, pulse o salga a internet
+const NO_PASA = 'script,noscript,iframe,frame,frameset,object,embed,applet,link,meta,base,input,button,textarea,select,video,audio,source,svg,math,template,portal';
+function hojaDe(codigo, imagenes) {
+  const doc = new DOMParser().parseFromString(codigo, 'text/html');  // inerte: no carga ni ejecuta
+  for (const e of doc.querySelectorAll(NO_PASA)) e.remove();
+  let fuera = 0;
+  for (const e of doc.querySelectorAll('*')) {
+    const enlace = e.matches('a,area') && e.getAttribute('href');
+    for (const {name} of [...e.attributes])
+      if (/^on|^(href|xlink:href|srcset|action|formaction|ping|background|poster|http-equiv|target|autofocus)$/i.test(name)) e.removeAttribute(name);
+    if (enlace && /^(https?|mailto):/i.test(enlace)) { e.setAttribute('title', enlace); e.setAttribute('data-enlace', ''); }
+    const src = e.getAttribute('src');
+    if (src === null) continue;
+    const suya = src.startsWith('cid:') ? imagenes[src.slice(4)] : /^data:image\/(png|jpe?g|gif|webp);/i.test(src) && src;
+    if (e.localName === 'img' && suya) e.setAttribute('src', suya);
+    else { e.removeAttribute('src'); fuera++; }
+  }
+  const estilos = [...doc.querySelectorAll('style')].map(e => e.textContent).join('\n').replace(/<\/style/gi, '');
+  for (const e of doc.querySelectorAll('style')) e.remove();
+  return {fuera, html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<style>html{background:#fff;color:#111;font:14px/1.5 sans-serif;overflow-wrap:anywhere}img{max-width:100%}img:not([height]){height:auto}[data-enlace]{color:#06c;text-decoration:underline}</style>
+<style>${estilos}</style>${doc.body.outerHTML}`};
+}
+
+function adjuntosDe(p, quien, lista) {
+  $(p + 'adjuntos').innerHTML = lista.map((a, n) => `<li>${a.imagen ? `<img src="${esc(a.imagen)}" alt="">` : ''}
+    <span><b>${esc(a.nombre)}</b><small>${tamano(a.bytes)}</small></span>
+    <button type="button" class="enlace" data-n="${n}" data-que="abrir">Abrir</button><button type="button" class="enlace" data-n="${n}" data-que="guardar">Guardar</button></li>`).join('');
+  for (const boton of $(p + 'adjuntos').querySelectorAll('button')) boton.onclick = async () => {
+    const datos = {...quien, n: +boton.dataset.n};
+    const r = await (boton.dataset.que === 'abrir' ? api.abrir_adjunto(datos) : api.guardar_adjunto(datos));
+    $(p + 'fallo').hidden = true;
+    if (r.error) error($(p + 'fallo'), r.error);
+    else if (r.archivo) boton.textContent = 'Guardado';
+  };
+}
+
+// un PST (u OST, MBOX, EML) se convierte en una copia y se mira como las demás
+async function abrirArchivo() {
+  const r = await api.importar_correo(false);
+  if (r.error) return preguntar('No se puede abrir', r.error, 'Entendido');
+  if (!r.nada) trabajo();
 }
 
 /* ---- Historial ---- */
@@ -720,6 +865,8 @@ document.addEventListener('click', async e => {
   } else if (accion === 'reintentar') restaurar(null, intento || undefined);
   else if (accion === 'liberar') { b.disabled = true; liberarEspacio(id); }
   else if (accion === 'buscar') explorar(id);
+  else if (accion === 'abrircopia') abrirCopia();
+  else if (accion === 'abrirarchivo') abrirArchivo();
   else if (accion === 'importar') importarCorreo();
   else if (b.dataset.importado) quitarImportado(b.dataset.importado);
   else if (accion === 'todos') { b.disabled = true; const r = await api.copiar_todos(); if (r.error) { b.disabled = false; b.textContent = r.error; } else arranca(r); }

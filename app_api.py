@@ -9,6 +9,7 @@ import shutil
 import socket
 import ssl
 import threading
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -397,6 +398,11 @@ def libre_en_disco(carpeta):
         except OSError:
             continue
     return None
+
+
+# los adjuntos que se abren con un clic; el resto, solo guardar
+SE_PUEDEN_ABRIR = frozenset("pdf txt csv jpg jpeg png gif webp bmp tif tiff heic doc docx xls xlsx ppt pptx "
+                            "odt ods odp rtf zip eml ics vcf mp3 mp4 mov wav ai psd eps indd dwg dxf".split())
 
 
 def publicos(api):
@@ -1504,8 +1510,12 @@ class Api(extras_api.Extras):
         origen = ruta_larga(str(datos.get("carpeta", "")))
         if not str(datos.get("carpeta", "")) or not any(origen.glob("*/carpeta.json")):
             return {"error": "La carpeta no está. ¿Está conectado el disco?"}
+        self._busqueda = turno = getattr(self, "_busqueda", 0) + 1
+        limite = datos.get("limite")
         return buscar.buscar(origen, str(datos.get("texto", "")), str(datos.get("dir", "")),
-                             bool(datos.get("borrados")))
+                             bool(datos.get("borrados")),
+                             limite if isinstance(limite, int) and limite > 0 else 100,
+                             bool(datos.get("dentro")), lambda: turno == self._busqueda)
 
     def ver(self, datos):
         try:
@@ -1514,6 +1524,83 @@ class Api(extras_api.Extras):
         except OSError:
             correo = None
         return correo or {"error": "Ese correo ya no está en la copia."}
+
+    def exportar_mbox(self, datos, destino=""):
+        origen = ruta_larga(str(datos.get("carpeta", "")))
+        if not str(datos.get("carpeta", "")) or not any(origen.glob("*/carpeta.json")):
+            return {"error": "La carpeta no está. ¿Está conectado el disco?"}
+        if getattr(self, "_exportando", None):
+            return {"error": "Ya se está exportando. Espera a que termine."}
+        destino = str(destino) or self.elegir_carpeta("")
+        if not destino:
+            return {}
+        self._exportando = [0, 0]
+        try:
+            archivos, correos, fallos = buscar.exportar_mbox(
+                origen, ruta_larga(destino), str(datos.get("dir", "")),
+                lambda hechos, total: setattr(self, "_exportando", [hechos, total]))
+        except OSError:
+            return {"error": "No se ha podido escribir en esa carpeta. ¿Queda sitio en el disco?"}
+        finally:
+            self._exportando = None
+        return {"archivos": archivos, "correos": correos, "fallos": fallos, "destino": destino}
+
+    def estado_exportar(self):
+        return getattr(self, "_exportando", None) or []
+
+    def _adjunto(self, datos):
+        return buscar.adjunto(ruta_larga(str(datos.get("carpeta", ""))), str(datos.get("dir", "")),
+                              str(datos.get("clave", "")), datos.get("n"))
+
+    def abrir_adjunto(self, datos):
+        hallado = self._adjunto(datos)
+        if not hallado:
+            return {"error": "Ese adjunto ya no está."}
+        nombre = extras.nombre_seguro(hallado[0])
+        if Path(nombre).suffix.lower().lstrip(".") not in SE_PUEDEN_ABRIR:
+            return {"error": "Este tipo de archivo puede ejecutar cosas: guárdalo y ábrelo solo si te fías."}
+        try:
+            ruta = Path(tempfile.mkdtemp(prefix="tmb-adjunto-")) / nombre
+            ruta.write_bytes(hallado[1])
+            extras.marcar_de_internet(ruta)
+            os.startfile(ruta)
+        except OSError:
+            return {"error": "No hay ningún programa para abrirlo. Prueba a guardarlo."}
+        return {}
+
+    def guardar_adjunto(self, datos, destino=""):
+        hallado = self._adjunto(datos)
+        if not hallado:
+            return {"error": "Ese adjunto ya no está."}
+        destino = str(destino) or self.elegir_carpeta("")
+        if not destino:
+            return {}
+        try:
+            ruta = extras.sin_pisar(Path(destino) / extras.nombre_seguro(hallado[0]))
+            ruta.write_bytes(hallado[1])
+            extras.marcar_de_internet(ruta)
+        except OSError:
+            return {"error": "No se ha podido escribir en esa carpeta."}
+        return {"archivo": str(ruta)}
+
+    def abrir_copia(self, carpeta=""):
+        """Para mirar una copia hecha por otro, sin configurar su buzón. Solo lee."""
+        carpeta = str(carpeta) or self.elegir_carpeta("")
+        if not carpeta:
+            return {}
+        try:
+            origen = ruta_larga(carpeta)
+            if any(origen.glob("*/carpeta.json")):
+                halladas = [Path(carpeta)]
+            else:  # la carpeta donde están las copias de varios buzones
+                halladas = sorted({Path(carpeta) / m.parent.parent.name
+                                   for m in origen.glob("*/*/carpeta.json")})
+        except OSError:
+            halladas = []
+        if not halladas:
+            return {"error": "Ahí no hay ninguna copia de correo. Elige la carpeta de un buzón, "
+                             "la que lleva su dirección."}
+        return {"copias": [{"carpeta": str(c), "correo": c.name} for c in halladas]}
 
     def abrir_correo(self, datos):
         ruta = buscar.archivo(ruta_larga(str(datos.get("carpeta", ""))),
