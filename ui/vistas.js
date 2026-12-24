@@ -538,6 +538,7 @@ function menu(x, y, opciones) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.textContent = o[0];
+    if (o[2] != null) b.insertAdjacentHTML('afterbegin', `<i class="punto color-${o[2]}" aria-hidden="true"></i> `);
     b.onclick = () => { m.hidePopover(); o[1](); };
     return b;
   }));

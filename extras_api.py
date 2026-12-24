@@ -207,7 +207,7 @@ class Extras:
     def color_etiqueta(self, nombre, color):
         colores = bz.preferencias()["colores"]
         if color in range(6):
-            bz.preferir(colores={**colores, str(nombre)[:24]: color})
+            bz.preferir(colores={**colores, str(nombre)[:40]: color})
         return {}
 
     # --- segunda copia ---------------------------------------------------------

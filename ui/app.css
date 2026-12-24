@@ -109,7 +109,7 @@ body.en-visor main { padding: 0 14px 12px; display: flex; flex-direction: column
 .pantalla.visor-p { max-width: none; width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .v-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
 .v-barra h1 { margin: 0; font-size: var(--t-sub); overflow-wrap: anywhere; }
-.v-barra input[type=search] { flex: 1; min-width: 200px; margin: 0; height: 38px; }
+.v-barra input[type=search] { margin: 0; height: 38px; }
 .v-barra .check { margin: 0; font-size: var(--t-menor); }
 .visor { flex: 1; display: grid; grid-template-columns: 160px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; min-height: 360px; }
 .visor > * { overflow: auto; margin: 0; min-width: 0; }
@@ -561,6 +561,7 @@ label.campo .quieta { display: block; text-align: left; margin: 6px 0 0; font-we
 .lista li.buzon label.marca { align-self: stretch; display: flex; align-items: center; margin: 0 -10px; padding: 0 10px; cursor: pointer; }
 .lista li.llevado { opacity: .35; outline: 2px dashed var(--tb-gray-500); outline-offset: -3px; }
 .lista li.buzon.encima, .lista li.encima { box-shadow: inset 0 4px 0 var(--tb-ts-orange); padding-top: 28px; }
+.lista li.buzon.debajo { box-shadow: inset 0 -4px 0 var(--tb-ts-orange); padding-bottom: 28px; }
 .lista li.grupo-t.destino, .lista li.grupo-t.destino.encima { background: var(--tb-ts-orange-soft); box-shadow: inset 0 0 0 2px var(--tb-ts-orange); padding-top: 8px; }
 .lista.arrastrando li.buzon:hover { background: transparent; }
 .lista li.recien { animation: recien 1.5s ease-out; }
@@ -649,15 +650,24 @@ body.en-visor main { padding-top: 10px; }
 
 /* pie solo donde informa; el visor, con sus filtros en la barra */
 body:not(.con-pie) footer:not(:has(#nueva-v:not([hidden]))) { display: none; }
-.v-barra select { width: auto; margin: 0; }
 .arbol .pliega-c { flex: none; width: 14px; font-style: normal; color: var(--tb-gray-600); }
 .arbol button[aria-expanded] span { flex: 1; text-align: left; }
 .lista li.buzon .botones .icono { background: none; }
 .lista li.buzon .botones .icono:hover { background: var(--tb-gray-200); }
-.v-filtros { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.v-filtros .chip { margin: 0; }
-.v-filtros select { height: var(--alto); }
-.v-filtros select.f-anio { min-width: 170px; }
+/* los filtros van dentro del buscador y se abren en un panel */
+.campo-b { position: relative; flex: 1; min-width: 180px; }
+.v-barra .campo-b input[type=search] { width: 100%; padding-right: 56px; }
+#v-filtrar { position: absolute; right: 6px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+#v-filtrar:hover { background: rgb(127 127 127 / .18); }
+#n-filtros { position: absolute; top: -2px; right: -2px; min-width: 17px; height: 17px; border-radius: 999px; background: var(--tb-ts-orange); color: #112233; font-size: 11px; line-height: 17px; }
+#n-filtros[hidden] { display: none; }
+.v-filtros { position: fixed; inset: auto; margin: 0; width: min(360px, calc(100vw - 16px)); padding: 16px 18px; border: 1px solid rgb(127 127 127 / .35); border-radius: 18px; background: var(--tb-white); color: var(--tb-ink); box-shadow: 0 18px 44px rgb(0 0 0 / .35); }
+.v-filtros .campo { display: block; margin: 0 0 10px; }
+.v-filtros .opcion { padding: 8px 0; margin: 0; }
+.activos { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.activos:empty { display: none; }
+.activos button { border: 0; border-radius: 999px; padding: 4px 12px; background: var(--tb-ts-blue-soft); color: inherit; font: inherit; font-size: var(--t-menor); cursor: pointer; }
+#explorador[aria-pressed=true] { background: var(--tb-ts-orange); color: #112233; }
 .adjuntos li .icono { background: none; }
 .adjuntos li .icono:hover { background: var(--tb-gray-200); }
 
@@ -779,7 +789,6 @@ body.azul .columnas i { background: var(--tb-ts-orange); } body.azul .columnas l
 
 /* Consultar: buscar en todos (la lista a todo lo ancho) o explorar buzón a buzón */
 .v-barra.todo input[type=search] { height: 48px; font-size: var(--t-sub); }
-.v-filtros .chip.modo { margin-left: auto; }
 .visor.todo, .visor.todo:has(.lectura) { grid-template-columns: minmax(0, 1fr) !important; }
 .visor.todo > .lateral { display: none; }
 @media (min-width: 900px) {
@@ -799,3 +808,4 @@ select[data-frecuencia] { width: auto; flex: none; margin: 0; }
 #act-aviso:empty { display: none; }
 /* el diseño de las casillas no debe devolver al hueco la que va escondida en una pastilla */
 .chip input[type=checkbox] { position: absolute; opacity: 0; }
+#menu-ctx .punto { display: inline-block; margin-right: 8px; }

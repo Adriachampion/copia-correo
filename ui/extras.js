@@ -30,6 +30,11 @@ function colorDe(nombre) {
   if (elegido != null) return elegido;
   return [...nombre.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7) % 6;
 }
+const COLORES = ['Azul', 'Naranja', 'Verde', 'Morado', 'Amarillo', 'Turquesa'];
+async function ponColor(nombre, color) {
+  preferencias.colores = {...preferencias.colores, [nombre]: color};
+  await api.color_etiqueta(nombre, color);
+}
 const chip = n => `<button type="button" class="etiqueta color-${colorDe(n)}" data-etiqueta="${esc(n)}">${esc(n)}</button>`;
 const todasLasEtiquetas = () => [...new Set(datos.buzones.flatMap(b => b.etiquetas || []))].sort((a, b) => a.localeCompare(b));
 const secciones = () => [...new Set([...(preferencias.secciones || []), ...datos.buzones.map(b => b.seccion).filter(Boolean)])];
@@ -71,6 +76,8 @@ function menuSeccion(nombre, boton) {
     ['Informe PDF', () => informe(nombre)], null,
     ['Subir', () => opcionesSeccion(nombre, 'subir')], ['Bajar', () => opcionesSeccion(nombre, 'bajar')],
     ['Cambiar el nombre…', () => opcionesSeccion(nombre, 'nombre')],
+    ['Cambiar el color…', () => menu(r.right - 220, r.bottom + 4, COLORES.map((n, i) =>
+      [n + (i === colorDe(nombre) ? ' ✓' : ''), async () => { await ponColor(nombre, i); await buzones(true); }, i]))],
     ['Quitar la sección', () => opcionesSeccion(nombre, 'quitar')],
   ]);
 }
@@ -84,6 +91,7 @@ async function opcionesSeccion(nombre, que) {
     const nuevo = que === 'quitar' ? '' : await pedirTexto('Nombre nuevo', 'Guardar', {valor: nombre});
     if (nuevo === null) return;
     if (que === 'nombre' && !nuevo) return;
+    if (nuevo) await ponColor(nuevo, colorDe(nombre));  // el color va con la sección
     nombres = [...new Set(nombres.map(n => n === nombre ? nuevo : n).filter(Boolean))];
     lista.forEach(b => { if (b.seccion === nombre) b.seccion = nuevo; });
     datos.buzones.forEach(b => { if (b.seccion === nombre) b.seccion = nuevo; });
@@ -109,11 +117,13 @@ let recien = new Set();  // lo recién soltado se ilumina un momento
 
 function arrastre(ul) {
   const limpia = () => {
-    ul.querySelectorAll('.encima, .llevado, .destino').forEach(x => x.classList.remove('encima', 'llevado', 'destino'));
+    ul.querySelectorAll('.encima, .debajo, .llevado, .destino').forEach(x => x.classList.remove('encima', 'debajo', 'llevado', 'destino'));
     ul.classList.remove('arrastrando');
     document.querySelector('.fantasma')?.remove();
   };
   const seccionDe = li => li.dataset.ficha ? datos.buzones.find(b => b.id === li.dataset.ficha).seccion : li.dataset.sec;
+  // en la mitad de abajo de un buzón se suelta detrás: así también se llega al último sitio
+  const detras = (e, li) => { const r = li.getBoundingClientRect(); return !!li.dataset.ficha && e.clientY > r.top + r.height / 2; };
   ul.ondragstart = e => {
     const li = e.target.closest('li[draggable="true"]');
     if (!li) return;
@@ -140,8 +150,8 @@ function arrastre(ul) {
     const li = e.target.closest('li[data-ficha][draggable], li[data-sec]');
     if (!arrastrado || !li || (arrastrado.seccion && !seccionDe(li))) return;
     e.preventDefault();
-    ul.querySelectorAll('.encima, .destino').forEach(x => x.classList.remove('encima', 'destino'));
-    if (!li.classList.contains('llevado')) li.classList.add('encima');
+    ul.querySelectorAll('.encima, .debajo, .destino').forEach(x => x.classList.remove('encima', 'debajo', 'destino'));
+    if (arrastrado.buzon && !li.classList.contains('llevado')) li.classList.add(detras(e, li) ? 'debajo' : 'encima');
     const s = seccionDe(li);
     ul.querySelector(`li.grupo-t[data-sec="${CSS.escape(s || '')}"]`)?.classList.add('destino');
   };
@@ -155,14 +165,17 @@ function arrastre(ul) {
     const destino = seccionDe(li);
     if (que.buzon) {
       if (que.ids.includes(li.dataset.ficha)) return;
+      let antes = li;
+      if (detras(e, li)) do antes = antes.nextElementSibling; while (antes && que.ids.includes(antes.dataset.ficha));
       recien = new Set(que.ids);
-      await mueve(que.ids, destino, li.dataset.ficha);
+      await mueve(que.ids, destino, antes?.dataset.ficha);
       setTimeout(() => { recien = new Set(); }, 1500);
       return;
     }
     if (que.seccion === destino || !destino) return;
-    const nombres = secciones().filter(n => n !== que.seccion);
-    nombres.splice(nombres.indexOf(destino), 0, que.seccion);
+    const todas = secciones(), baja = todas.indexOf(que.seccion) < todas.indexOf(destino);
+    const nombres = todas.filter(n => n !== que.seccion);
+    nombres.splice(nombres.indexOf(destino) + (baja ? 1 : 0), 0, que.seccion);  // hacia abajo, detrás
     await reordena(nombres, enOrden(datos.buzones));
     await buzones(true);
   };
@@ -361,8 +374,7 @@ function enlazaFicha(b) {
   for (const x of app.querySelectorAll('[data-quita]')) x.onclick = () => pon(b.etiquetas.filter(n => n !== x.dataset.quita));
   for (const x of app.querySelectorAll('[data-color]')) x.onclick = async () => {
     const n = x.dataset.color, color = (colorDe(n) + 1) % 6;
-    preferencias.colores = {...preferencias.colores, [n]: color};
-    await api.color_etiqueta(n, color);
+    await ponColor(n, color);
     ficha(id, '', true);
   };
   $('o-seccion').onchange = async () => {

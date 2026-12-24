@@ -750,16 +750,20 @@ async function explorar(id) {
   if (!copias.some(c => c.id === h.buzon)) h.buzon = '';
   pinta(`${todo || vuelta.vista === 'buscar' ? '' : VOLVER}<div class="v-barra${todo ? ' todo' : ''}">
       <h1>${todo ? 'Consultar' : esc(b.correo)}</h1>
-      <input type="search" id="texto" value="${esc(h.texto)}" placeholder="${todo ? 'Buscar en todas tus copias: persona, dirección o asunto' : 'Buscar persona, dirección o asunto'}" aria-label="Buscar" autocomplete="off" spellcheck="false">
+      <div class="campo-b">
+        <input type="search" id="texto" value="${esc(h.texto)}" placeholder="${todo ? 'Buscar en todas tus copias: persona, dirección o asunto' : 'Buscar persona, dirección o asunto'}" aria-label="Buscar" autocomplete="off" spellcheck="false">
+        <button type="button" id="v-filtrar" popovertarget="v-filtros" aria-label="Filtros" data-tip="Filtros">${trazo('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>')}<b id="n-filtros" hidden></b></button>
+      </div>
+      ${cambiable ? `<button type="button" class="icono" id="explorador" aria-pressed="${!todo}" aria-label="Modo explorador" data-tip="${todo ? 'Modo explorador: buzones y carpetas a la izquierda' : 'Salir del modo explorador'}">${trazo('<path d="M4 5h16v14H4ZM10 5v14M6 9h2M6 12h2"/>')}</button>` : ''}
       <button type="button" class="icono" id="v-mas" aria-label="Exportar y abrir otras copias" data-tip="Exportar y abrir otras copias">⋯</button>
-      <button type="button" class="icono" id="otra-ventana" data-tip="Abrir en otra ventana" aria-label="Abrir en otra ventana"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/></svg></button>
-      <div class="v-filtros" role="group" aria-label="Filtros">
-      ${todo && copias.length > 1 ? `<select id="buzon-f" aria-label="Buzón"><option value="">Todos los buzones</option>${copias.map(x => `<option value="${esc(x.id)}" ${x.id === h.buzon ? 'selected' : ''}>${esc(x.correo)}</option>`).join('')}</select>` : ''}
-      <label class="chip" data-tip="Tarda más: abre cada correo"><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}><span>En el texto</span></label>
-      <label class="chip" data-tip="Los que en la última copia ya no estaban en el buzón, se borraran desde donde fuera"><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}><span>Solo borrados</span></label>
-      <select id="anio-f" aria-label="Año" class="f-anio"><option value="">Cualquier fecha</option></select>
-      <label class="chip"><input type="checkbox" id="con-adjunto" ${h.adjuntos ? 'checked' : ''}><span>Con adjuntos</span></label>
-      ${cambiable ? `<label class="chip modo" data-tip="Ver los buzones y sus carpetas a la izquierda"><input type="checkbox" id="explorador" ${todo ? '' : 'checked'}><span>Modo explorador</span></label>` : ''}
+      <button type="button" class="icono" id="otra-ventana" data-tip="Abrir en otra ventana" aria-label="Abrir en otra ventana">${trazo('<path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/>')}</button>
+      <div class="activos" id="activos"></div>
+      <div class="v-filtros" id="v-filtros" popover role="group" aria-label="Filtros">
+        ${todo && copias.length > 1 ? `<label class="campo">Buzón<select id="buzon-f"><option value="">Todos los buzones</option>${copias.map(x => `<option value="${esc(x.id)}" ${x.id === h.buzon ? 'selected' : ''}>${esc(x.correo)}</option>`).join('')}</select></label>` : ''}
+        <label class="campo">Fecha<select id="anio-f"><option value="">Cualquier fecha</option></select></label>
+        <label class="opcion"><span>Buscar también en el texto<small>Tarda más: abre cada correo.</small></span><input type="checkbox" id="dentro" ${h.dentro ? 'checked' : ''}></label>
+        <label class="opcion"><span>Solo borrados<small>Los que ya no estaban en el buzón.</small></span><input type="checkbox" id="borrados" ${h.borrados ? 'checked' : ''}></label>
+        <label class="opcion"><span>Con adjuntos</span><input type="checkbox" id="con-adjunto" ${h.adjuntos ? 'checked' : ''}></label>
       </div>
     </div>
     <div class="visor${todo ? ' todo' : ''}">
@@ -803,8 +807,28 @@ async function explorar(id) {
     vuelta = {vista: 'buscar'};
     explorar(destino);
   };
-  if ($('explorador')) $('explorador').onchange = async () => {
-    const si = $('explorador').checked, destino = si ? h.buzon || copias[0].id : '*';
+  $('v-filtros').ontoggle = e => {
+    if (e.newState !== 'open') return;
+    $('tip').hidden = true;  // que la ayuda del botón no asome por detrás
+    const r = $('v-filtrar').getBoundingClientRect(), p = $('v-filtros');
+    p.style.left = Math.max(8, Math.min(r.right - p.offsetWidth, innerWidth - p.offsetWidth - 8)) + 'px';
+    p.style.top = r.bottom + 8 + 'px';
+  };
+  // lo que filtra se ve sin abrir el panel, y se quita de un clic
+  const activos_ = () => {
+    const puestos = [['buzon-f', h.buzon && (copia(h.buzon) || {}).correo], ['anio-f', h.anio], ['dentro', h.dentro && 'En el texto'],
+      ['borrados', h.borrados && 'Solo borrados'], ['con-adjunto', h.adjuntos && 'Con adjuntos']].filter(f => f[1]);
+    $('n-filtros').hidden = !puestos.length;
+    $('n-filtros').textContent = puestos.length;
+    $('activos').innerHTML = puestos.map(([i, t]) => `<button type="button" data-fuera="${i}" aria-label="Quitar el filtro ${esc(t)}">${esc(t)} <span aria-hidden="true">×</span></button>`).join('');
+    for (const x of $('activos').querySelectorAll('button')) x.onclick = () => {
+      const c = $(x.dataset.fuera);
+      if (c.type === 'checkbox') c.checked = false; else c.value = '';
+      c.dispatchEvent(new Event('change'));
+    };
+  };
+  if ($('explorador')) $('explorador').onclick = async () => {
+    const si = $('explorador').getAttribute('aria-pressed') !== 'true', destino = si ? h.buzon || copias[0].id : '*';
     await guardaPreferencias({explorador: si});
     pasaA(destino);
   };
@@ -891,6 +915,7 @@ async function explorar(id) {
   const lista = $('correos');
   const busca = async () => {
     if ($('correos') !== lista) return;
+    activos_();
     const mio = ++turno;
     const filtros = {texto: h.texto, borrados: h.borrados, dentro: h.dentro && !!h.texto, limite: h.ver, adjuntos: h.adjuntos, anio: h.anio};
     const r = await (todo ? api.buscar_todo({...filtros, id: h.buzon}) : api.buscar({...filtros, carpeta: b.carpeta, dir: h.dir}));
@@ -932,7 +957,7 @@ async function explorar(id) {
   };
   const escribir = () => { h.texto = $('texto').value; h.ver = 100; clearTimeout(espera); espera = setTimeout(busca, h.dentro ? 700 : 250); };
   $('texto').oninput = escribir;
-  $('dentro').onchange = () => { h.dentro = $('dentro').checked; if (h.texto) { $('cuantos').textContent = 'Buscando…'; busca(); } };
+  $('dentro').onchange = () => { h.dentro = $('dentro').checked; activos_(); if (h.texto) { $('cuantos').textContent = 'Buscando…'; busca(); } };
   $('borrados').onchange = () => { h.borrados = $('borrados').checked; h.ver = 100; busca(); };
   $('con-adjunto').onchange = () => { h.adjuntos = $('con-adjunto').checked; h.ver = 100; busca(); };
   $('anio-f').onchange = () => { h.anio = Number($('anio-f').value); h.ver = 100; busca(); };
