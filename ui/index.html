@@ -14,7 +14,7 @@
   <button type="button" data-ir="inicio" data-nombre="Inicio" aria-label="Inicio"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z"/></svg><span>Inicio</span></button>
   <button type="button" data-ir="buzones" data-nombre="Buzones" aria-label="Buzones"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4Z"/><path d="m4 7 8 6 8-6"/></svg><span>Buzones</span></button>
   <button type="button" data-ir="buscar" data-nombre="Consultar correo" aria-label="Consultar correo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Consultar</span></button>
-  <button type="button" data-ir="recuperar" data-nombre="Recuperar" aria-label="Recuperar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>Recuperar</span></button>
+  <button type="button" data-ir="recuperar" data-nombre="Restaurar" aria-label="Restaurar"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>Restaurar</span></button>
   <button type="button" data-ir="actividad" data-nombre="Actividad" aria-label="Actividad"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Actividad</span></button>
   <div class="al-final"></div>
   <button type="button" data-ir="ajustes" data-nombre="Ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Ajustes</span></button>
@@ -53,7 +53,7 @@
   <iframe id="v-html" class="hoja" sandbox="" referrerpolicy="no-referrer" aria-label="El correo" hidden></iframe>
   <p class="error" id="v-fallo" role="alert" hidden></p>
   <div class="fila centro">
-    <button class="btn naranja" type="button" id="v-restaurar">Recuperar este correo</button>
+    <button class="btn naranja" type="button" id="v-restaurar">Restaurar este correo</button>
     <button class="btn claro" type="button" id="v-abrir">Abrir en mi programa de correo</button>
   </div>
 </dialog>
@@ -118,6 +118,7 @@
 <script src="app.js"></script>
 <script src="liberar.js"></script>
 <script src="extras.js"></script>
+<script src="viewer.js"></script>
 <script src="vistas.js"></script>
 </body>
 </html>

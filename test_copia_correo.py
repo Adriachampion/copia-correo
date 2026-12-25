@@ -37,6 +37,7 @@ class Manejador(socketserver.StreamRequestHandler):
     def handle(self):
         carpetas = self.server.carpetas
         actual = None
+        tocados = []
         self.responder("* OK listo")
         while True:
             linea = self.rfile.readline().decode().rstrip("\r\n")
@@ -67,6 +68,8 @@ class Manejador(socketserver.StreamRequestHandler):
                 self.server.ordenes.append(orden)
                 self.responder(f"* {sum(m is not None for m in carpetas[actual])} EXISTS")
                 self.responder(f"* OK [UIDVALIDITY {self.server.validez}] ok")
+                if self.server.condstore:
+                    self.responder("* OK [HIGHESTMODSEQ 100] ok")
             elif orden == "STATUS":
                 nombre = resto[:resto.rindex("(")].strip().strip('"')
                 if nombre not in carpetas:
@@ -105,8 +108,14 @@ class Manejador(socketserver.StreamRequestHandler):
                         str(n) for n, m in enumerate(mensajes, 1) if m is not None))
                 elif sub.upper() == "STORE":
                     uids, signo, _ = args.split(" ", 2)
+                    if signo == "(UNCHANGEDSINCE":
+                        signo = args.split(") ", 1)[1].split(" ")[0]
+                        tocados = [u for u in map(int, uids.split(",")) if u in self.server.tocados]
+                        self.server.ordenes.append("CONDICIONAL")
                     self.server.ordenes.append("STORE" + signo[0])
                     for uid in map(int, uids.split(",")):
+                        if uid in tocados:
+                            continue
                         cuerpo, flags, fecha = mensajes[uid - 1]
                         marcas = [x for x in flags.split() if x != "\\Deleted"]
                         if signo.startswith("+"):
@@ -150,7 +159,9 @@ class Manejador(socketserver.StreamRequestHandler):
                 self.responder("* BYE")
                 self.responder(f"{etiqueta} OK")
                 return
-            self.responder(f"{etiqueta} OK hecho")
+            codigo = f"[MODIFIED {','.join(map(str, tocados))}] " if tocados else ""
+            tocados = []
+            self.responder(f"{etiqueta} OK {codigo}hecho")
 
 
 class Servidor(socketserver.ThreadingTCPServer):
@@ -167,6 +178,7 @@ class Servidor(socketserver.ThreadingTCPServer):
         self.condstore = self.lista_estados = False
         self.ordenes_estado = 0
         self.uidplus = True
+        self.tocados = set()
         self.rechaza_expunge = False
         self.veneno = None
         self.rechaza_search = self.rechaza_marcas = False

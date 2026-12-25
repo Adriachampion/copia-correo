@@ -196,7 +196,8 @@ def eliminar(ident):
 PREFERENCIAS = {"menu": "completo", "tema": "sistema", "destino": "", "arranque": False, "ocultos": [],
                 "secciones": [], "secciones_solas": [], "plegadas": [], "colores": {}, "segunda": "", "limite": 0, "aviso_gb": 0,
                 "avisar_version": True, "importados": [],
-                "franja_desde": "", "franja_hasta": "", "bandeja": False, "migracion": {}, "explorador": False}
+                "franja_desde": "", "franja_hasta": "", "bandeja": False, "migracion": {}, "explorador": False,
+                "catalogo": False, "contacto": {}}
 
 
 def preferencias():

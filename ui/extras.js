@@ -115,15 +115,36 @@ async function informe(seccionI) {
 let arrastrado = null; // {buzon: id} o {seccion: nombre}
 let recien = new Set();  // lo recién soltado se ilumina un momento
 
+// Mientras arrastras, la fila (o la sección entera) ya está donde va a caer, en
+// transparencia, y las demás se apartan. Al soltar se guarda lo que se ve.
 function arrastre(ul) {
+  let llevados = [], soltado = false;
+  const hijos = () => [...ul.children];
+  const cabecera = li => { while (li && !li.classList.contains('grupo-t')) li = li.previousElementSibling; return li; };
+  const bloque = h => { const b = [h]; while (h.nextElementSibling && !h.nextElementSibling.classList.contains('grupo-t')) b.push(h = h.nextElementSibling); return b; };
   const limpia = () => {
-    ul.querySelectorAll('.encima, .debajo, .llevado, .destino').forEach(x => x.classList.remove('encima', 'debajo', 'llevado', 'destino'));
+    llevados.forEach(x => x.classList.remove('llevado'));
+    ul.querySelectorAll('.destino').forEach(x => x.classList.remove('destino'));
     ul.classList.remove('arrastrando');
     document.querySelector('.fantasma')?.remove();
   };
-  const seccionDe = li => li.dataset.ficha ? datos.buzones.find(b => b.id === li.dataset.ficha).seccion : li.dataset.sec;
-  // en la mitad de abajo de un buzón se suelta detrás: así también se llega al último sitio
-  const detras = (e, li) => { const r = li.getBoundingClientRect(); return !!li.dataset.ficha && e.clientY > r.top + r.height / 2; };
+  // coloca lo llevado delante de «ref» y anima a los que se apartan
+  const coloca = ref => {
+    if (ref === llevados[0] || (llevados.at(-1).nextElementSibling === ref && llevados.every((x, i) => !i || llevados[i - 1].nextElementSibling === x))) return;
+    const antes = new Map(hijos().map(x => [x, x.getBoundingClientRect().top]));
+    const eran = arrastrado.buzon ? llevados.map(cabecera) : [];
+    llevados.forEach(x => ul.insertBefore(x, ref));
+    eran.forEach((h, i) => { // el contador de cada sección, al día
+      const ahora = cabecera(llevados[i]);
+      if (h !== ahora) for (const [c, n] of [[h, -1], [ahora, 1]]) { const s = c?.querySelector('.pliegue small'); if (s) s.textContent = Number(s.textContent) + n; }
+    });
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) for (const x of hijos()) {
+      const dy = antes.get(x) - x.getBoundingClientRect().top;
+      if (dy) x.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}], {duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)'});
+    }
+    ul.querySelectorAll('.destino').forEach(x => x.classList.remove('destino'));
+    if (arrastrado.buzon) cabecera(llevados[0])?.classList.add('destino');
+  };
   ul.ondragstart = e => {
     const li = e.target.closest('li[draggable="true"]');
     if (!li) return;
@@ -131,53 +152,77 @@ function arrastre(ul) {
     // si el que coges está marcado, van todos los marcados
     const ids = !id ? [] : lista_.marcados.has(id) ? [...lista_.marcados] : [id];
     arrastrado = id ? {buzon: id, ids} : {seccion: li.dataset.sec};
+    soltado = false;
+    // sin orden propio todavía, vale el que se está viendo
+    if (datos.buzones.every(b => b.orden == null)) ul.querySelectorAll('li.buzon').forEach((x, i) => { datos.buzones.find(b => b.id === x.dataset.ficha).orden = i; });
+    llevados = id ? hijos().filter(x => ids.includes(x.dataset.ficha)) : bloque(li);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', '');
     const f = document.createElement('div');
     f.className = 'fantasma';
-    f.textContent = !id ? `Sección ${li.dataset.sec}` : ids.length > 1 ? `${ids.length} buzones` : datos.buzones.find(b => b.id === id).correo;
+    const titulo = document.createElement('b'), pie = document.createElement('small');
+    titulo.textContent = !id ? li.dataset.sec : ids.length > 1 ? `${ids.length} buzones` : datos.buzones.find(b => b.id === id).correo;
+    pie.textContent = !id ? `Sección · ${plural(datos.buzones.filter(b => !b.archivado && b.seccion === li.dataset.sec).length, 'buzón', 'buzones')}` : 'Suéltalo donde quieras que quede';
+    f.append(titulo, pie);
     document.body.append(f);
-    e.dataTransfer.setDragImage(f, 16, 20);
+    e.dataTransfer.setDragImage(f, 24, 24);
     setTimeout(() => { // después de la foto, para que el fantasma no salga apagado
       f.style.visibility = 'hidden';
       ul.classList.add('arrastrando');
-      for (const x of ul.querySelectorAll('li[data-ficha]')) if (ids.includes(x.dataset.ficha)) x.classList.add('llevado');
-      li.classList.add('llevado');
+      llevados.forEach(x => x.classList.add('llevado'));
     });
   };
-  ul.ondragend = () => { limpia(); arrastrado = null; };
-  ul.ondragover = e => {
-    const li = e.target.closest('li[data-ficha][draggable], li[data-sec]');
-    if (!arrastrado || !li || (arrastrado.seccion && !seccionDe(li))) return;
+  const sobre = e => {
+    if (!arrastrado || !ul.isConnected) return;
     e.preventDefault();
-    ul.querySelectorAll('.encima, .debajo, .destino').forEach(x => x.classList.remove('encima', 'debajo', 'destino'));
-    if (arrastrado.buzon && !li.classList.contains('llevado')) li.classList.add(detras(e, li) ? 'debajo' : 'encima');
-    const s = seccionDe(li);
-    ul.querySelector(`li.grupo-t[data-sec="${CSS.escape(s || '')}"]`)?.classList.add('destino');
-  };
-  ul.ondrop = async e => {
-    const li = e.target.closest('li[data-ficha][draggable], li[data-sec]');
-    const que = arrastrado;
-    limpia();
-    arrastrado = null;
-    if (!que || !li) return;
-    e.preventDefault();
-    const destino = seccionDe(li);
-    if (que.buzon) {
-      if (que.ids.includes(li.dataset.ficha)) return;
-      let antes = li;
-      if (detras(e, li)) do antes = antes.nextElementSibling; while (antes && que.ids.includes(antes.dataset.ficha));
-      recien = new Set(que.ids);
-      await mueve(que.ids, destino, antes?.dataset.ficha);
-      setTimeout(() => { recien = new Set(); }, 1500);
+    const li = e.target.closest('#filas > li');
+    // lo que aún se está moviendo no cuenta: así no baila
+    if (!li || llevados.includes(li) || li.getAnimations().some(a => a.playState === 'running')) return;
+    const mitad = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
+    if (arrastrado.seccion) {
+      const h = cabecera(li);
+      if (!h?.dataset.sec || h === llevados[0]) return;
+      const suyo = bloque(h), r0 = h.getBoundingClientRect().top, r1 = suyo.at(-1).getBoundingClientRect().bottom;
+      const baja = hijos().indexOf(llevados[0]) < hijos().indexOf(h);
+      if (baja && e.clientY > (r0 + r1) / 2) coloca(suyo.at(-1).nextElementSibling);
+      else if (!baja && e.clientY < (r0 + r1) / 2) coloca(h);
       return;
     }
-    if (que.seccion === destino || !destino) return;
-    const todas = secciones(), baja = todas.indexOf(que.seccion) < todas.indexOf(destino);
-    const nombres = todas.filter(n => n !== que.seccion);
-    nombres.splice(nombres.indexOf(destino) + (baja ? 1 : 0), 0, que.seccion);  // hacia abajo, detrás
-    await reordena(nombres, enOrden(datos.buzones));
-    await buzones(true);
+    if (li.dataset.ficha) {
+      if (li.draggable) coloca(e.clientY > mitad(li) ? li.nextElementSibling : li);
+    } else if (li.dataset.sec !== undefined) {  // cabecera: arriba, al final de la anterior; abajo, el primero
+      coloca(e.clientY < mitad(li) && li.previousElementSibling ? li : li.nextElementSibling);
+    } else coloca(li);  // «Archivados»
+  };
+  const suelta = async e => {
+    const que = arrastrado;
+    if (!que || !ul.isConnected) return;
+    e.preventDefault();
+    soltado = true;
+    const primero = llevados[0];
+    limpia();
+    arrastrado = null;
+    if (que.seccion) {
+      // las que el filtro esconde no se mueven de su sitio
+      const vistas = hijos().map(x => x.dataset.sec).filter(Boolean);
+      let k = 0;
+      await reordena(secciones().map(n => vistas.includes(n) ? vistas[k++] : n), enOrden(datos.buzones));
+      return buzones(true);
+    }
+    let antes = primero;
+    while (antes && que.ids.includes(antes.dataset.ficha)) antes = antes.nextElementSibling;
+    recien = new Set(que.ids);
+    await mueve(que.ids, cabecera(primero)?.dataset.sec || '', antes?.dataset.ficha);
+    setTimeout(() => { recien = new Set(); }, 1500);
+  };
+  // también en los márgenes: se guarda lo que se está viendo
+  app.ondragover = sobre;
+  app.ondrop = suelta;
+  ul.ondragend = () => {
+    const cancelado = !soltado && arrastrado;
+    limpia();
+    arrastrado = null;
+    if (cancelado) buzones(true);  // Escape o soltar fuera: todo vuelve a su sitio
   };
 }
 

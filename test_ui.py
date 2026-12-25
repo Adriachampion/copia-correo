@@ -75,6 +75,9 @@ class Falsa:
     def estado_trabajo(self, n=None):
         return self.trabajo
 
+    def en_red(self, ruta):
+        return False
+
     def en_la_nube(self, ruta):
         return False
 

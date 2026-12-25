@@ -350,6 +350,32 @@ def reparar(buzon, origen):
     return hechos
 
 
+def _tope(buzon):
+    """Hasta qué cambio conoce el servidor esta carpeta (CONDSTORE), o None."""
+    _, datos = buzon.m.response("HIGHESTMODSEQ")
+    texto = datos[-1] if datos and datos[-1] else b""
+    return int(texto) if texto.isdigit() else None
+
+
+def _marcar(buzon, tramo, tope):
+    """Marca para borrar lo que nadie haya tocado desde que se comprobó. Devuelve
+    (marcados, tocados): a los tocados el servidor no les pone la marca."""
+    conjunto = ",".join(str(t[0]) for t in tramo)
+    condicion = () if tope is None else (f"(UNCHANGEDSINCE {tope})",)
+    buzon.m.response("MODIFIED")  # que no quede el de una orden anterior
+    estado, _ = buzon.m.uid("STORE", conjunto, *condicion, "+FLAGS.SILENT", r"(\Deleted)")
+    # el rechazo llega como código de respuesta, no entre los datos de la orden
+    _, avisados = buzon.m.response("MODIFIED")
+    tocados = set()
+    for trozo in b",".join(d for d in avisados or [] if d).split(b","):
+        desde, _, hasta = trozo.partition(b":")
+        if desde.isdigit():
+            tocados.update(range(int(desde), int(hasta if hasta.isdigit() else desde) + 1))
+    if estado != "OK" and not tocados:
+        raise RuntimeError("el servidor no deja marcar los correos")
+    return ([t for t in tramo if t[0] not in tocados], [t for t in tramo if t[0] in tocados])
+
+
 def _anotar_borrados(carpeta, tramo, siguen, lote, balance):
     fuera = [t for t in tramo if t[0] not in siguen]
     idos = {c for _, c, _ in fuera}
@@ -388,7 +414,9 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
             if not validez:
                 raise RuntimeError("el servidor no identifica sus correos: no se borra nada")
             _repasar(buzon, carpeta, imap, validez, presentes)
+            buzon.m.response("HIGHESTMODSEQ")
             validez, presentes = buzon.examinar(imap)
+            tope = _tope(buzon)  # antes de mirar: lo que cambie después se rechaza
             seguros, dudosos = _seguros(buzon, carpeta, claves[directorio], f, validez,
                                         presentes, vistas, parar)
             if parar and parar():
@@ -407,13 +435,17 @@ def liberar(buzon, origen, claves, f, progreso=None, parar=None, vistas=None):
                     balance["parado"] = True
                     break
                 tramo = seguros[i:i + LOTE]
-                uids = [u for u, _, _ in tramo]
-                conjunto = ",".join(map(str, uids))
                 _anotar(carpeta, [c for _, c, _ in tramo], lote, "pendiente")
                 pedido = tramo  # desde aquí, hasta comprobarlo, no se sabe cómo ha quedado
-                estado, _ = buzon.m.uid("STORE", conjunto, "+FLAGS.SILENT", r"(\Deleted)")
-                if estado != "OK":
-                    raise RuntimeError("el servidor no deja marcar los correos")
+                tramo, tocados = _marcar(buzon, tramo, tope)
+                if tocados:
+                    balance["dudosos"] += len(tocados)
+                    _anotar(carpeta, [c for _, c, _ in tocados], lote, "sigue")
+                pedido = tramo
+                if not tramo:
+                    continue
+                uids = [u for u, _, _ in tramo]
+                conjunto = ",".join(map(str, uids))
                 estado, _ = buzon.m.uid("EXPUNGE", conjunto)
                 if estado != "OK":
                     raise RuntimeError("el servidor no deja borrar los correos")

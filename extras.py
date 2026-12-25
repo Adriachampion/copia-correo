@@ -1,4 +1,4 @@
-"""Lo que acompaña a la copia: segunda copia, ensayo de recuperación, avisos de
+"""Lo que acompaña a la copia: segunda copia, ensayo de restauración, avisos de
 cambios raros, previsión de disco, límite de velocidad y adjuntos grandes.
 Nada de esto puede hacer fallar una copia."""
 import email
@@ -89,7 +89,7 @@ def espejo(origen, destino, parar=None):
         carpeta.mkdir(parents=True, exist_ok=True)
         indice = cc.leer_indice(Path(raiz)) if "carpeta.json" in nombres else {}
         for nombre in nombres:
-            if nombre.endswith((".tmp", ".lock")):
+            if nombre.endswith((".tmp", ".lock")) or nombre.startswith("catalogo"):
                 continue
             if parar and parar():
                 raise cc.Cancelado()
@@ -213,7 +213,7 @@ def mudar(origen, destino, cambiar, parar=None, avance=None):
     return entera
 
 
-# --- ensayo de recuperación --------------------------------------------------
+# --- ensayo de restauración --------------------------------------------------
 def ensayo(carpeta, cuantos=25, azar=random):
     """Abre correos al azar de la copia y confirma que están enteros y se leen."""
     todos = [(meta.parent, ficha) for meta in Path(carpeta).glob("*/carpeta.json")

@@ -15,6 +15,7 @@ from datetime import datetime
 
 import copia_correo as cc
 
+GUARDAR_CABECERAS = True  # el programa de consulta no escribe en la copia
 MAX_HTML = 500_000  # de ahí solo se enseñan 20.000 letras
 _NOMBRE = re.compile(r"(/?)([a-zA-Z!?][a-zA-Z0-9]{0,20})")
 _CABECERAS = {}  # (carpeta, clave) -> (sha256, datos); solo mientras la app está abierta
@@ -86,6 +87,8 @@ def _con_texto(datos):
 
 def _de_la_carpeta(carpeta, mirar, hilos):
     """Cabeceras de cada (clave, ficha, borrado): del índice, de la memoria o del .eml."""
+    if all(isinstance(f.get("cab"), dict) for _, f, _ in mirar):
+        return [_con_texto(f["cab"]) for _, f, _ in mirar]
     ruta = carpeta / "cabeceras.json"
     try:
         guardadas = json.loads(ruta.read_text(encoding="utf-8"))
@@ -115,7 +118,7 @@ def _de_la_carpeta(carpeta, mirar, hilos):
         listas[clave] = _con_texto(datos)
         _CABECERAS[(str(carpeta), clave)] = (huella, listas[clave])
         nuevas = True
-    if nuevas:
+    if nuevas and GUARDAR_CABECERAS:
         try:
             cc.escribir_json(ruta, guardadas)
         except (OSError, cc.ErrorDisco):
@@ -229,7 +232,15 @@ def _leer_una(meta):
     return leida
 
 
+CATALOGO = lambda origen: None  # el programa de consulta pone el índice publicado
+
+
 def _leer_carpetas(origen):
+    catalogo = CATALOGO(origen)
+    return catalogo.carpetas(origen) if catalogo else _de_los_archivos(origen)
+
+
+def _de_los_archivos(origen):
     """[(meta, índice, [(clave, ficha, borrado)], archivos)] de lo que se enseña.
 
     «Borrado» es lo que en la última copia ya no estaba en el buzón. Lo movido a otra
@@ -259,6 +270,7 @@ def buscar(origen, texto="", carpeta="", borrados=False, limite=100, dentro=Fals
 
 def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, adjuntos, anio):
     palabras = _plano(texto).split()
+    catalogo = CATALOGO(origen)
     hallados, carpetas, borrados_vistos, anios = [], [], set(), set()
     for meta, indice, mirar, estan in _leer_carpetas(origen):
         directorio, nombre = meta.parent.name, nombre_de_carpeta(meta)
@@ -297,12 +309,19 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, ad
             if not vigente():
                 break
             tramo = faltan[i:i + 64]
+            if catalogo:
+                textos = catalogo.textos([_ident(h) for h in tramo])
+                hallados += [h for h in tramo if all(p in h[5]["_texto"] + " " + textos.get(_ident(h), "")
+                                                     for p in palabras)]
+                continue
             hay = hilos.map(lambda h: _esta_dentro(meta.parent / f"{h[3]}.eml", h[6], h[5]["_texto"], palabras),
                             tramo)
             hallados += [h for h, si in zip(tramo, hay) if si]
     hallados.sort(key=lambda h: h[0], reverse=True)
     if adjuntos:
-        llevan = hilos.map(lambda h: _lleva_adjuntos(origen / h[1] / f"{h[3]}.eml", h[6]), hallados)
+        con = catalogo.con_adjuntos() if catalogo else None
+        llevan = ([_ident(h) in con for h in hallados] if catalogo else
+                  hilos.map(lambda h: _lleva_adjuntos(origen / h[1] / f"{h[3]}.eml", h[6]), hallados))
         hallados = [h for h, si in zip(hallados, llevan) if si]
     return {"total": len(hallados), "anios": sorted(anios, reverse=True), "carpetas": carpetas, "correos": [
         {"dir": directorio, "carpeta": nombre, "clave": clave, "borrado": borrado,
@@ -311,12 +330,19 @@ def _buscar(origen, texto, carpeta, borrados, limite, dentro, vigente, hilos, ad
         for momento, directorio, nombre, clave, borrado, datos, _ in hallados[:limite]]}
 
 
+def _ident(hallado):
+    """Con qué nombre guarda el índice publicado el texto de ese correo."""
+    return hallado[6] or f"{hallado[1]}/{hallado[3]}"
+
+
 def archivo(origen, carpeta, clave):
     """El .eml de ese correo, solo si la copia lo tiene anotado; si no, None."""
-    if carpeta not in {m.parent.name for m in origen.glob("*/carpeta.json")}:
-        return None
-    if clave not in cc.leer_indice(origen / carpeta):
-        return None
+    catalogo = CATALOGO(origen)
+    if not (catalogo and catalogo.tiene(carpeta, clave)):  # lo recién copiado aún no está en él
+        if carpeta not in {m.parent.name for m in origen.glob("*/carpeta.json")}:
+            return None
+        if clave not in cc.leer_indice(origen / carpeta):
+            return None
     ruta = origen / carpeta / f"{clave}.eml"
     return ruta if ruta.is_file() else None
 

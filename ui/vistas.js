@@ -11,7 +11,7 @@ const estaBien = b => !!(b.ultima && b.ultima.estado === 'bien' && !b.atrasado &
 const AYUDAS = {
   'Copiar ahora': 'Hace la copia en este momento', 'Terminar copia': 'Baja lo que falta y comprueba la copia',
   'Crear copia': 'Prueba la cuenta y hace la primera copia', 'Copiar todos ahora': 'Copia todos los buzones, uno detrás de otro',
-  'Arreglar': 'Abre el buzón para corregirlo', 'Recuperar': 'Devuelve correos al buzón, sin duplicar',
+  'Arreglar': 'Abre el buzón para corregirlo', 'Restaurar': 'Devuelve correos al buzón, sin duplicar',
   'Probar conexión': 'Comprueba servidor y contraseña sin copiar nada', 'Consultar correo': 'Busca en los correos de este buzón',
   'Revisar toda la copia': 'Comprueba que los archivos guardados se pueden abrir', 'Revisión rápida (25 correos)': 'Abre 25 correos al azar para ver que están bien', 'Abrir carpeta': 'Enseña los archivos en el Explorador',
   'Liberar espacio': 'Borra correo antiguo del servidor, después de copiarlo', 'Repetir cada semana': 'Se copiará sola cada lunes',
@@ -181,10 +181,10 @@ function proxima() {
 function portada() {
   pinta(`<div class="portada"><div class="firma hecha" aria-hidden="true"></div>
     <h1>Guarda una copia de tu <em>correo</em></h1>
-    <p class="sub">Se queda en tu ordenador. La recuperas cuando quieras.</p>
+    <p class="sub">Se queda en tu ordenador. La restauras cuando quieras.</p>
     <button class="btn naranja ancho" data-accion="nuevo">Añadir mi correo</button>
     <h2>¿Ya tienes correo guardado?</h2>
-    <div class="opciones-v">${opcion('data-accion="restaurar"', 'suyo', 'Recuperar mi correo', 'Devuélvelo a tu buzón desde una copia.')}
+    <div class="opciones-v">${opcion('data-accion="restaurar"', 'suyo', 'Restaurar mi correo', 'Devuélvelo a tu buzón desde una copia.')}
       ${opcion('data-accion="abrircopia"', 'carpeta', 'Ver una copia', 'Lee los correos sin configurar nada.')}
       ${opcion('data-accion="importar"', 'archivo', 'Abrir un archivo', 'De Outlook u otro programa: PST, OST, MBOX o EML.')}</div></div>`);
 }
@@ -604,7 +604,7 @@ async function ficha(id, aviso, quieto) {
         ${p && !b.copiando && !clave && !b.alerta && p.que !== p.corto ? `<p class="estado mal">${esc(p.que)}</p>` : ''}
         ${b.falta ? nada('Conecta el disco donde la guardaste y vuelve a probar.') : ''}
         <div class="acciones">${b.copiando || clave ? '' : b.falta ? `<button type="button" class="btn naranja" data-ficha="${id}">Reintentar</button>` : `<button type="button" class="btn ${bien ? '' : 'naranja'}" data-accion="copiar" data-id="${id}">${bien || b.atrasado ? 'Copiar ahora' : u ? 'Terminar copia' : 'Crear copia'}</button>`}
-          <button type="button" class="btn claro" data-accion="restaurar" data-id="${id}">Recuperar</button>${b.guardados != null || u ? `<button type="button" class="btn claro" data-accion="buscar" data-id="${id}">Consultar correo</button>` : ''}
+          <button type="button" class="btn claro" data-accion="restaurar" data-id="${id}">Restaurar</button>${b.guardados != null || u ? `<button type="button" class="btn claro" data-accion="buscar" data-id="${id}">Consultar correo</button>` : ''}
           ${u ? `<button type="button" class="icono" data-accion="abrir" data-id="${id}" aria-label="Abrir carpeta" data-tip="Abrir carpeta">${dibujo(DIBUJOS.carpeta)}</button>` : ''}
           ${p && u && u.estado !== 'bien' ? '<button type="button" class="btn claro" id="detalles">Copiar detalles para soporte</button>' : ''}</div>
         <p class="error" id="e-${id}" role="alert" hidden></p>
@@ -768,7 +768,7 @@ async function ficha(id, aviso, quieto) {
   }, 4000);
 }
 
-/* ---- Buscar, recuperar y actividad ---- */
+/* ---- Buscar, restaurar y actividad ---- */
 // correo guardado en archivos de Outlook, Thunderbird, Apple Mail o Google
 function listaImportados() {
   const los = datos.importados || [];
@@ -832,14 +832,14 @@ async function recuperar() {
   await carga();
   seccion('recuperar');
   vuelta = {vista: 'recuperar'};
-  pinta(`${titulo('Recuperar', '', 'Devuelve correos a un buzón desde tus copias. No borra ni duplica nada.')}<div class="opciones-v">
+  pinta(`${titulo('Restaurar', '', 'Devuelve correos a un buzón desde tus copias. No borra ni duplica nada.')}<div class="opciones-v">
     ${opcion('data-accion="buscar"', 'lupa', 'Unos correos sueltos', 'Búscalos, márcalos y devuélvelos.')}
     ${opcion('data-accion="restaurar"', 'suyo', 'Un buzón', 'Al suyo o a otra cuenta: eliges la dirección antes de subir nada.')}
     ${opcion('data-accion="varias-restaurar"', 'varias', 'Varios buzones a la vez', 'Sube varias copias de una sola vez, también a otro servidor.')}
     ${opcion('data-accion="migracion"', 'mudanza', 'Cambio de proveedor', 'Te guía paso a paso si tu empresa se muda de servidor de correo.')}</div>`);
 }
 
-const TIPOS_SUCESO = [['', 'Todo'], ['fallo', 'Fallos'], ['copia', 'Copias'], ['restauracion', 'Recuperados'], ['liberar', 'Borrados del servidor']];
+const TIPOS_SUCESO = [['', 'Todo'], ['fallo', 'Fallos'], ['copia', 'Copias'], ['restauracion', 'Restaurados'], ['liberar', 'Borrados del servidor']];
 const visto = {filtro: '', id: '', pestana: ''};
 const CADA = {dia: 'Cada día', semana: 'Cada semana', mes: 'Cada mes'};
 const meses = n => n % 12 ? plural(n, 'mes', 'meses') : plural(n / 12, 'año', 'años');
@@ -944,6 +944,10 @@ async function ajustesPrograma(aviso) {
       <label class="campo">No pasar de<select id="limite">${[[0, 'Sin límite'], [250, '250 KB/s'], [500, '500 KB/s'], [1000, '1 MB/s'], [2000, '2 MB/s'], [5000, '5 MB/s']].map(([v, n]) => `<option value="${v}" ${preferencias.limite === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <div class="par" id="franja" ${preferencias.limite ? '' : 'hidden'}><label class="campo">Solo desde<input type="time" id="franja_desde" value="${esc(preferencias.franja_desde || '')}"></label><label class="campo">hasta<input type="time" id="franja_hasta" value="${esc(preferencias.franja_hasta || '')}"></label></div>
       <p class="quieta">Para no saturar la línea de la oficina.</p></div>
+    <div class="caja"><h2>Thebits Mail Viewer</h2>
+    <label class="opcion"><span>Preparar también las copias de este equipo<small>Para consultarlas sin poder tocarlas. Las de una carpeta de red se preparan solas.</small></span><input type="checkbox" id="catalogo" ${preferencias.catalogo ? 'checked' : ''}></label>
+    <label class="campo">Quién restaura: nombre<input type="text" id="contacto-nombre" maxlength="80" value="${esc(preferencias.contacto?.nombre || '')}"></label>
+    <label class="campo">Su correo<input type="email" id="contacto-correo" maxlength="80" value="${esc(preferencias.contacto?.correo || '')}"></label></div>
     <div class="caja"><h2>Apariencia</h2><div class="elige" role="group" aria-label="Apariencia">${[['sistema', 'Windows'], ['claro', 'Clara'], ['oscuro', 'Oscura'], ['azul', 'Azul']].map(([v, n]) => `<button type="button" data-tema="${v}" aria-pressed="${preferencias.tema === v}">${n}</button>`).join('')}</div></div>
     </div><p class="error" id="fallo" role="alert" hidden></p>`);
   if (aviso) error($('fallo'), aviso);
@@ -953,6 +957,14 @@ async function ajustesPrograma(aviso) {
   $('limite').onchange = async () => { await guardaPreferencias({limite: Number($('limite').value)}); $('franja').hidden = !preferencias.limite; };
   for (const k of ['franja_desde', 'franja_hasta']) $(k).onchange = () => guardaPreferencias({[k]: $(k).value});
   if ($('sin-segunda')) $('sin-segunda').onclick = async () => { await api.quitar_segunda(); ajustesPrograma(); };
+  $('catalogo').onchange = () => guardaPreferencias({catalogo: $('catalogo').checked});
+  for (const k of ['contacto-nombre', 'contacto-correo']) $(k).onchange = async () => {
+    const contacto = {nombre: $('contacto-nombre').value.trim(), correo: $('contacto-correo').value.trim()};
+    const r = await api.preferir({contacto});
+    if (r.error) return error($('fallo'), r.error);
+    preferencias.contacto = contacto;
+    $('fallo').hidden = true;
+  };
   if ($('bandeja')) $('bandeja').onchange = () => guardaPreferencias({bandeja: $('bandeja').checked});
   for (const x of app.querySelectorAll('[data-tema]')) x.onclick = async () => { await guardaPreferencias({tema: x.dataset.tema}); ajustesPrograma(); };
   $('carpeta').onclick = async () => {
@@ -1068,6 +1080,7 @@ async function arrancar() {
   arrancado = true;
   api = window.pywebview.api;
   if (api.visor_datos) return modoVisor(await api.visor_datos());
+  if (api.pedir_restauracion) return modoViewer();
   await carga();
   const t = await api.estado_trabajo();
   if (t.activo) trabajo(); else inicio();

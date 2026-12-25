@@ -5,8 +5,6 @@ import subprocess
 import sys
 import threading
 import webbrowser
-from urllib.parse import urlsplit
-import winreg
 from pathlib import Path
 
 import almacen
@@ -15,13 +13,9 @@ import bandeja
 import buzones as bz
 import registro
 import tareas
+from ventana import hay_webview2, recurso, solo_la_interfaz
 
 TITULO = "Thebits Mail Backup"
-
-
-def recurso(ruta):
-    """Dentro del .exe, PyInstaller descomprime los archivos en _MEIPASS."""
-    return str(Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / ruta)
 
 
 def avisar(texto):
@@ -34,20 +28,6 @@ def avisar_aparte(texto):
     orden = [sys.executable] + ([] if getattr(sys, "frozen", False) else [__file__])
     subprocess.Popen(orden + ["--aviso", texto], close_fds=True,
                      env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
-
-
-def hay_webview2():
-    cliente = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-    for raiz, ruta in ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + cliente),
-                       (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\" + cliente),
-                       (winreg.HKEY_CURRENT_USER, "Software\\" + cliente)):
-        try:
-            with winreg.OpenKey(raiz, ruta) as clave:
-                if winreg.QueryValueEx(clave, "pv")[0] not in ("", "0.0.0.0"):
-                    return True
-        except OSError:
-            pass
-    return False
 
 
 def copia_programada(ident, avisar=avisar_aparte, hacer=app_api.hacer_copia,
@@ -118,17 +98,6 @@ def ya_abierta(traer=True):
         ctypes.windll.user32.ShowWindow(otra, 9)  # restaurar si está minimizada
         ctypes.windll.user32.SetForegroundWindow(otra)
     return True
-
-
-def solo_la_interfaz(ventana):
-    """La ventana no sale de sus propias pantallas, pase lo que pase dentro."""
-    propia = urlsplit(ventana.real_url)[:2]
-
-    def al_navegar(_, args):
-        if urlsplit(str(args.Uri))[:2] != propia:
-            args.Cancel = True
-
-    ventana.native.webview.NavigationStarting += al_navegar
 
 
 def crear_visor(api, cual):
@@ -212,8 +181,8 @@ def ventana(minimizada=False):
                 api.vaciar_cola()
                 api.cancelar()
             return False
-        que = {"copia": "una copia", "restauracion": "una recuperación",
-               "restaurar_varias": "una recuperación", "comprobacion": "una comprobación",
+        que = {"copia": "una copia", "restauracion": "una restauración",
+               "restaurar_varias": "una restauración", "comprobacion": "una comprobación",
                "todos": "una copia", "archivo": "una copia final",
                "segunda": "una segunda copia", "comparar": "una comparación"}.get(api.estado_trabajo()["tipo"], "un trabajo")
         if api._ventana.create_confirmation_dialog(

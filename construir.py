@@ -26,7 +26,7 @@ Instalar
 Probar
 - Añade un buzón, pulsa «Crear copia» y espera a que ponga «comprobada».
 - Prueba «Revisar toda la copia» y «Ver correos».
-- Para probar «Recuperar», usa solo un correo de pruebas.
+- Para probar «Restaurar», usa solo un correo de pruebas.
 - Gmail necesita una «contraseña de aplicación». Microsoft (Outlook, Hotmail,
   Microsoft 365) todavía no funciona.
 
@@ -37,6 +37,11 @@ El registro no guarda contraseñas ni el contenido de los correos.
 Sin instalar (portable)
 Descomprime CopiaCorreo-portable-{version}.zip donde quieras (también un disco USB)
 y abre CopiaCorreo.exe.
+
+Solo consultar (Thebits Mail Viewer)
+Para quien solo tiene que leer las copias: descomprime ThebitsMailViewer-{version}.zip,
+abre ThebitsMailViewer.exe y elige la carpeta compartida. No puede copiar, borrar ni restaurar.
+Dale a ese usuario permiso de solo lectura en la carpeta.
 
 Desinstalar
 Ajustes de Windows > Aplicaciones > Thebits Mail Backup. Las copias no se borran.
@@ -73,18 +78,39 @@ def icono(ruta):
     ruta.write_bytes(cabecera + b"".join(imagenes))
 
 
-def datos_de_version(ruta):
+def datos_de_version(ruta, nombre="Thebits Mail Backup", exe="CopiaCorreo.exe"):
     """Lo que Windows enseña en las propiedades del .exe."""
     numeros = tuple(map(int, VERSION.split("."))) + (0,)
-    textos = {"CompanyName": "Thebits", "FileDescription": "Thebits Mail Backup",
-              "FileVersion": VERSION, "ProductName": "Thebits Mail Backup",
-              "ProductVersion": VERSION, "OriginalFilename": "CopiaCorreo.exe",
+    textos = {"CompanyName": "Thebits", "FileDescription": nombre,
+              "FileVersion": VERSION, "ProductName": nombre,
+              "ProductVersion": VERSION, "OriginalFilename": exe,
               "LegalCopyright": "Thebits"}
     filas = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in textos.items())
     ruta.write_text(
         f"VSVersionInfo(ffi=FixedFileInfo(filevers={numeros}, prodvers={numeros}), kids=["
         f"StringFileInfo([StringTable('0c0a04b0', [{filas}])]), "
         "VarFileInfo([VarStruct('Translation', [3082, 1200])])])", encoding="utf-8")
+
+
+def compilar(nombre, guion, version):
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
+                    "--windowed", "--noupx", "--exclude-module", "tkinter", "--exclude-module", "setuptools",
+                    "--name", nombre, "--icon", str(AQUI / "build" / "icono.ico"),
+                    "--version-file", str(version), "--add-data", f"{AQUI / 'ui'};ui",
+                    "--add-data", f"{AQUI / 'licencias'};licencias", "--specpath", str(AQUI / "build"),
+                    str(AQUI / guion)], cwd=AQUI, check=True)
+
+
+def comprimir(carpeta, destino, extra=None):
+    """La carpeta del programa en un zip, con su SHA-256 al lado."""
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for archivo in sorted(carpeta.rglob("*")):
+            if archivo.is_file():
+                z.write(archivo, Path(carpeta.name) / archivo.relative_to(carpeta))
+        for nombre, texto in (extra or {}).items():
+            z.writestr(f"{carpeta.name}/{nombre}", texto)
+    (destino.parent / f"{destino.name}.sha256").write_text(
+        f"{hashlib.sha256(destino.read_bytes()).hexdigest()}  {destino.name}\n", encoding="ascii")
 
 
 if __name__ == "__main__":
@@ -97,29 +123,20 @@ if __name__ == "__main__":
     entrega = AQUI / "dist" / "entrega"
     icono(AQUI / "build" / "icono.ico")
     datos_de_version(AQUI / "build" / "version.txt")
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
-                    "--windowed", "--noupx", "--exclude-module", "tkinter", "--exclude-module", "setuptools",
-                    "--name", "CopiaCorreo", "--icon", str(AQUI / "build" / "icono.ico"),
-                    "--version-file", str(AQUI / "build" / "version.txt"),
-                    "--add-data", f"{AQUI / 'ui'};ui",
-                    "--add-data", f"{AQUI / 'licencias'};licencias", "--specpath", str(AQUI / "build"),
-                    str(AQUI / "app.py")], cwd=AQUI, check=True)
+    compilar("CopiaCorreo", "app.py", AQUI / "build" / "version.txt")
+    datos_de_version(AQUI / "build" / "version-viewer.txt", "Thebits Mail Viewer", "ThebitsMailViewer.exe")
+    compilar("ThebitsMailViewer", "viewer.py", AQUI / "build" / "version-viewer.txt")
     entrega.mkdir()
     setup = entrega / f"CopiaCorreo-Setup-{VERSION}.exe"
     subprocess.run([str(makensis), "/V2", "/INPUTCHARSET", "UTF8", f"/DVERSION={VERSION}",
                     f"/DSALIDA={setup}", str(AQUI / "instalador.nsi")], cwd=AQUI, check=True)
     # la misma carpeta, sin instalar: portable.txt hace que todo se quede junto al programa
     portable = entrega / f"CopiaCorreo-portable-{VERSION}.zip"
-    with zipfile.ZipFile(portable, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for archivo in sorted((AQUI / "dist" / "CopiaCorreo").rglob("*")):
-            if archivo.is_file():
-                z.write(archivo, Path("CopiaCorreo") / archivo.relative_to(AQUI / "dist" / "CopiaCorreo"))
-        z.writestr("CopiaCorreo/portable.txt",
-                   "Versión portable: los ajustes y las copias se guardan en esta carpeta.\r\n"
-                   "Las contraseñas se quedan en cada ordenador (Administrador de credenciales),\r\n"
-                   "y las copias programadas también: en otro equipo hay que volver a activarlas.\r\n")
-    (entrega / f"{portable.name}.sha256").write_text(
-        f"{hashlib.sha256(portable.read_bytes()).hexdigest()}  {portable.name}\n", encoding="ascii")
+    comprimir(AQUI / "dist" / "CopiaCorreo", portable, {"portable.txt":
+              "Versión portable: los ajustes y las copias se guardan en esta carpeta.\r\n"
+              "Las contraseñas se quedan en cada ordenador (Administrador de credenciales),\r\n"
+              "y las copias programadas también: en otro equipo hay que volver a activarlas.\r\n"})
+    comprimir(AQUI / "dist" / "ThebitsMailViewer", entrega / f"ThebitsMailViewer-{VERSION}.zip")
     huella = hashlib.sha256(setup.read_bytes()).hexdigest()
     # instalar.ps1 lo exige en cada versión publicada
     (entrega / f"{setup.name}.sha256").write_text(f"{huella}  {setup.name}\n", encoding="ascii")

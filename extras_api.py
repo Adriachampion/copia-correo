@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import almacen
 import buzones as bz
+import catalogo
 import copia_correo as cc
 import dav
 import extras
@@ -38,7 +39,7 @@ def lo_copiado(carpeta):
             if s.is_dir() and (s.name == dav.CARPETA or (s / "carpeta.json").is_file())]
 
 
-def borrar_lo_copiado(carpeta):
+def borrar_lo_copiado(carpeta, con_bloqueo=False):
     """carpeta.json y resumen.json se borran los últimos: si algo está en uso y
     falla a medias, se puede volver a intentar."""
     for sitio in lo_copiado(carpeta):
@@ -46,8 +47,12 @@ def borrar_lo_copiado(carpeta):
             if dentro.name != "carpeta.json":
                 shutil.rmtree(dentro) if dentro.is_dir() else dentro.unlink()
         shutil.rmtree(sitio)
-    for marca in ("resumen.json", "cuenta.json", ".en-uso"):
-        (carpeta / marca).unlink(missing_ok=True)
+    for marca in ("resumen.json", "cuenta.json", ".en-uso", catalogo.FICHA):
+        if not (con_bloqueo and marca == ".en-uso"):  # quien lo tiene abierto lo quita al soltarlo
+            (carpeta / marca).unlink(missing_ok=True)
+    for indice in catalogo.publicados(carpeta):
+        indice.unlink(missing_ok=True)
+    catalogo.olvidar(carpeta)
     if carpeta.is_dir() and not any(carpeta.iterdir()):
         carpeta.rmdir()
 
@@ -318,7 +323,7 @@ class Extras:
             if not destino or not os.path.isdir(destino):
                 return {"error": "La segunda copia no está conectada."}
         try:
-            with bz.bloqueo(ident):
+            with bz.bloqueo(ident), bz.bloqueo_de_carpeta(carpeta):
                 if tambien_segunda:
                     segunda = extras.sitio_de(larga(destino), carpeta.name, ident)
                 if extras.rotar(carpeta, buzon["conservar"])[0] != esperados:
@@ -332,6 +337,7 @@ class Extras:
             log.exception("quitar vencidos")
             return {"error": "No se han podido borrar todos. Comprueba el disco."}
         historial.anotar(ident, "borrado_copia", estado="bien", borrados=cuantos, bytes=octetos)
+        self._republicar(ident, carpeta)
         return {"borrados": cuantos}
 
     def renombrar(self, ident, nombre):
@@ -353,10 +359,13 @@ class Extras:
             return {"error": "Otro buzón usa la misma carpeta: quítalo antes."}
         try:
             with bz.bloqueo(ident):
-                # primero se deja de copiar: si no, la tarea la volvería a bajar
-                self._programar(ident, "no", "")
-                bz.actualizar(ident, repetir="no", limpieza=0)
-                borrar_lo_copiado(carpeta)
+                with bz.bloqueo_de_carpeta(carpeta):  # otro equipo puede estar en ella
+                    # primero se deja de copiar: si no, la tarea la volvería a bajar
+                    self._programar(ident, "no", "")
+                    bz.actualizar(ident, repetir="no", limpieza=0)
+                    borrar_lo_copiado(carpeta, con_bloqueo=True)
+                if carpeta.is_dir() and not any(carpeta.iterdir()):
+                    carpeta.rmdir()
                 bz.actualizar(ident, ultima=None, ultima_correcta="", correos_correctos=0,
                               bytes_correctos=0, contactos=None, citas=None, liberados=0,
                               ensayo=None, alerta=None, por_vencer=None, en_servidor=None)
@@ -510,7 +519,7 @@ class Extras:
                           "—" if correos is None else correos, bien, len(sucesos) - bien))
             ensayo = b.get("ensayo") or {}
             if ensayo:
-                notas.append(f"{b['correo']}: ensayo de recuperación del "
+                notas.append(f"{b['correo']}: ensayo de restauración del "
                              f"{'/'.join(ensayo['fecha'][:10].split('-')[::-1])}, "
                              f"{ensayo['revisados']} correos abiertos, {ensayo['fallos']} con fallo.")
             if b.get("alerta"):
@@ -716,6 +725,7 @@ class Extras:
                     return {"aviso": "Se ha quitado " + ", ".join(apagado) + "."} if apagado else {}
                 try:
                     self._separar(sesion, carpeta)
+                    self._republicar(ident, carpeta)
                 finally:
                     sesion.cerrar()
                 if buzon["recordar"]:

@@ -249,6 +249,17 @@ class Liberar(base.Pruebas):
             self.assertEqual([], historial.leer("abc"))
 
 
+    def test_lo_cambiado_mientras_se_borra_se_queda(self):
+        self.origen.condstore = True
+        self.origen.tocados = {2}  # otro lo marca entre la comprobación y el borrado
+        buzon = self.buzon(self.origen)
+        entrada = self.filtro(carpetas=[self.dirs["Entrada"]])
+        balance = liberar.liberar(buzon, self.destino, liberar.elegidos(self.destino, entrada), entrada)
+        self.assertIn("CONDICIONAL", self.origen.ordenes)
+        self.assertEqual((1, 1, []), (balance["borrados"], balance["dudosos"], balance["problemas"]))
+        self.assertEqual([2, 3, 4, 5], self.quedan())
+
+
 for nombre in [n for n in dir(base.Pruebas) if n.startswith("test_")]:
     setattr(Liberar, nombre, None)  # las de la base ya se pasan en su archivo
 del nombre
