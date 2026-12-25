@@ -23,6 +23,7 @@ import buzones as bz
 import catalogo
 import copia_correo as cc
 import dav
+import disco
 import extras
 import extras_api
 import historial
@@ -520,9 +521,10 @@ class Api(Lectura, extras_api.Extras):
         todos = bz.cargar()
         seccion = extras_api.secciones_de(todos)
         for b in todos:
+            hay = disco.responde(bz.carpeta_de(b))  # una red caída tarda 40 s en decir que no
             try:
                 falta = (bool(b.get("ultima_correcta"))
-                         and not (bz.carpeta_de(b) / "resumen.json").is_file())
+                         and not (hay and (bz.carpeta_de(b) / "resumen.json").is_file()))
             except OSError:  # sin permiso o disco que no responde
                 falta = True
             sucesos = historial.leer(b["id"])
@@ -535,6 +537,7 @@ class Api(Lectura, extras_api.Extras):
                           "tiene_clave": bool(clave_guardada(b, self._claves)),
                           "guardados": guardados(b), "copiando": not libre(b["id"]),
                           "liberados": b.get("liberados", 0),
+                          "sin_carpeta": not hay,
                           "falta": falta, "proveedor": proveedor(b["servidor"]),
                           "bytes": b.get("bytes_correctos", buena.get("bytes", 0)),
                           "contactos": b.get("contactos", buena.get("contactos")),
@@ -547,11 +550,12 @@ class Api(Lectura, extras_api.Extras):
         destino = (bz.en_su_unidad(preferencias["destino"]) if preferencias["destino"]
                    else bz.destino_por_defecto())
         actividad.sort(key=lambda s: str(s.get("fecha", "")), reverse=True)
+        libres = libre_en_disco(destino) if disco.responde(destino) else None
         return {"buzones": lista, "destino": destino, "ayuda": AYUDA, "version": VERSION,
                 "preferencias": preferencias, "portable": bool(bz.portable()),
-                "libre": libre_en_disco(destino), "actividad": actividad[:100],
+                "libre": libres, "actividad": actividad[:100],
                 "lleno_el": extras.llenado((historial.leer(b["id"]) for b in lista
-                                            if not b.get("archivado")), libre_en_disco(destino)),
+                                            if not b.get("archivado")), libres),
                 "importados": self._importados(),
                 "semanas": [d.isoformat() for d in lunes()]}
 
@@ -903,7 +907,7 @@ class Api(Lectura, extras_api.Extras):
                 carpeta = Path(bz.en_su_unidad(i["carpeta"]))
                 salida.append({"id": str(i["id"]), "correo": str(i["nombre"]), "carpeta": str(carpeta),
                                "fecha": str(i["fecha"]), "correos": int(i["correos"]),
-                               "esta": (carpeta / "resumen.json").is_file()})
+                               "esta": disco.responde(carpeta) and (carpeta / "resumen.json").is_file()})
             except (KeyError, TypeError, ValueError, OSError):
                 continue
         return salida

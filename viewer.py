@@ -16,6 +16,7 @@ import buscar
 import buzones as bz
 import catalogo
 import copia_correo as cc
+import disco
 import registro
 from lectura import Lectura, publicos, ruta_larga
 from registro import VERSION
@@ -66,6 +67,8 @@ class Viewer(Lectura):
     def _buzones(self):
         salida = {}
         for raiz in self._raices():
+            if not disco.responde(raiz):
+                continue
             for carpeta in copias_en(raiz):
                 ident = hashlib.sha256(os.path.normcase(str(carpeta)).encode("utf-8")).hexdigest()[:12]
                 ficha = catalogo.leer_ficha(ruta_larga(carpeta)) or {}
@@ -84,6 +87,8 @@ class Viewer(Lectura):
         """Fuera el texto guardado de copias que ya no se ven. Con la red caída no se toca."""
         try:
             for raiz in self._raices():
+                if not disco.responde(raiz):
+                    return
                 os.listdir(raiz)
         except OSError:
             return
@@ -93,7 +98,8 @@ class Viewer(Lectura):
         buzones = self._buzones()
         self._limpiar_indices(buzones)
         return {"version": VERSION, "buzones": buzones, "importados": [], "destino": "",
-                "preferencias": bz.preferencias(), "raices": self._raices(), "mias": self._mias()}
+                "preferencias": bz.preferencias(), "raices": self._raices(), "mias": self._mias(),
+                "sin_red": [r for r in self._raices() if not disco.responde(r)]}
 
     def anadir(self, carpeta=""):
         carpeta = str(carpeta) or self.elegir_carpeta("")
@@ -152,7 +158,7 @@ def main():
     buscar.GUARDAR_CABECERAS = False  # en la carpeta compartida no se escribe nada
     api = Viewer(Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent)
     api._ventana = webview.create_window(TITULO, recurso("ui/index.html"), width=1100, height=760,
-                                         min_size=(420, 560), background_color="#F8F8F8")
+                                         min_size=(420, 560), background_color="#112233")
     api._ventana.expose(*publicos(api))
     api._ventana.events.before_show += lambda: solo_la_interfaz(api._ventana)
     webview.start(gui="edgechromium")

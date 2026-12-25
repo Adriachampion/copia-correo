@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import almacen
 import buzones as bz
 import catalogo
+import disco as red
 import copia_correo as cc
 import dav
 import extras
@@ -470,7 +471,9 @@ class Extras:
 
         def medir(b):
             carpeta = bz.carpeta_de(b)
-            return (b, carpeta, extras.pesa(larga(carpeta))) if carpeta.is_dir() else None
+            if not red.responde(carpeta) or not carpeta.is_dir():
+                return None
+            return (b, carpeta, extras.pesa(larga(carpeta)))
 
         with ThreadPoolExecutor(8) as hilos:  # varios a la vez: en un NAS lo lento es esperar
             medidos = list(hilos.map(medir, bz.cargar()))
@@ -479,7 +482,7 @@ class Extras:
             d["copias"] += ocupa
             d["buzones"].append({"id": b["id"], "correo": b.get("nombre") or b["correo"], "bytes": ocupa})
         segunda = bz.preferencias()["segunda"]
-        if segunda and os.path.isdir(segunda):
+        if segunda and red.responde(segunda) and os.path.isdir(segunda):
             # solo las carpetas que puso el programa
             disco(segunda)["segunda"] = sum(extras.pesa(c) for c in larga(segunda).iterdir()
                                             if (c / ".buzon").is_file())

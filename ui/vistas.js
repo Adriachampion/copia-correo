@@ -5,7 +5,7 @@ const lado = $('lado'), tip = $('tip');
 const PROBLEMA_CLAVE = 'El servidor no acepta la contraseña';
 const nada = texto => `<p class="quieta">${texto}</p>`;
 const pesa = b => b ? tamano(b) : '0 MB';
-const estaBien = b => !!(b.ultima && b.ultima.estado === 'bien' && !b.atrasado && !b.falta);
+const estaBien = b => !!(b.ultima && b.ultima.estado === 'bien' && !b.atrasado && !b.falta && !b.sin_carpeta);
 
 /* ---- Ayudas al pasar el cursor: una sola ventanita, nunca dos a la vez ---- */
 const AYUDAS = {
@@ -112,7 +112,7 @@ function refresca(vista) {
     if (document.querySelector('dialog[open]') || conAyuda || app.querySelector('input:focus, input:checked[data-marca]')) sondeo = setTimeout(otra, 4000);
     else vista(true);
   };
-  if (datos.buzones.some(b => b.copiando)) sondeo = setTimeout(otra, 4000);
+  if (datos.buzones.some(b => b.copiando || b.sin_carpeta)) sondeo = setTimeout(otra, 4000);
 }
 
 /* ---- Lo que hay pendiente de cada buzón ---- */
@@ -120,6 +120,8 @@ function refresca(vista) {
 function problema(b) {
   const u = b.ultima;
   if (b.copiando || b.archivado) return null;
+  if (b.sin_carpeta) return {que: 'La carpeta de las copias no responde', corto: 'Sin conexión', boton: 'Revisar',
+    detalle: 'Si está en otro equipo o en un NAS, comprueba que esté encendido y que tengas red o VPN. Se vuelve a intentar solo.'};
   if (b.alerta) return {que: b.alerta.texto, corto: 'Aviso', boton: 'Revisar', detalle: 'Ábrelo, compruébalo y pulsa «Entendido».'};
   if (b.ensayo && b.ensayo.fallos) return {que: `La revisión encontró ${plural(b.ensayo.fallos, 'correo dañado', 'correos dañados')}`,
     corto: 'Dañada', boton: 'Copiar ahora', copia: true};
@@ -602,8 +604,8 @@ async function ficha(id, aviso, quieto) {
     <div class="caja principal">
         ${(clave || b.alerta) && !b.copiando ? '' : `<div class="pildoras">${pildoras(b)}</div>`}
         ${p && !b.copiando && !clave && !b.alerta && p.que !== p.corto ? `<p class="estado mal">${esc(p.que)}</p>` : ''}
-        ${b.falta ? nada('Conecta el disco donde la guardaste y vuelve a probar.') : ''}
-        <div class="acciones">${b.copiando || clave ? '' : b.falta ? `<button type="button" class="btn naranja" data-ficha="${id}">Reintentar</button>` : `<button type="button" class="btn ${bien ? '' : 'naranja'}" data-accion="copiar" data-id="${id}">${bien || b.atrasado ? 'Copiar ahora' : u ? 'Terminar copia' : 'Crear copia'}</button>`}
+        ${b.falta || b.sin_carpeta ? nada('Conecta el disco donde la guardaste y vuelve a probar.') : ''}
+        <div class="acciones">${b.copiando || clave ? '' : b.falta || b.sin_carpeta ? `<button type="button" class="btn naranja" data-ficha="${id}">Reintentar</button>` : `<button type="button" class="btn ${bien ? '' : 'naranja'}" data-accion="copiar" data-id="${id}">${bien || b.atrasado ? 'Copiar ahora' : u ? 'Terminar copia' : 'Crear copia'}</button>`}
           <button type="button" class="btn claro" data-accion="restaurar" data-id="${id}">Restaurar</button>${b.guardados != null || u ? `<button type="button" class="btn claro" data-accion="buscar" data-id="${id}">Consultar correo</button>` : ''}
           ${u ? `<button type="button" class="icono" data-accion="abrir" data-id="${id}" aria-label="Abrir carpeta" data-tip="Abrir carpeta">${dibujo(DIBUJOS.carpeta)}</button>` : ''}
           ${p && u && u.estado !== 'bien' ? '<button type="button" class="btn claro" id="detalles">Copiar detalles para soporte</button>' : ''}</div>
@@ -638,7 +640,7 @@ async function ficha(id, aviso, quieto) {
         <div class="pila">${b.archivado ? '' : '<button type="button" class="btn claro mini" id="servidor-nuevo">Servidor, puerto o usuario</button>'}
         <button type="button" class="btn claro mini" id="copia-tecnicos">Copiar datos técnicos</button></div></div>
       ${organizar(b)}
-      <div class="caja"><h2>Este buzón</h2><div class="pila"><button type="button" class="btn claro" id="renombrar">Poner nombre</button>${u && !b.falta && !b.copiando ? '<button type="button" class="btn claro" id="mover">Mover la copia</button>' : ''}</div></div>
+      <div class="caja"><h2>Este buzón</h2><div class="pila"><button type="button" class="btn claro" id="renombrar">Poner nombre</button>${u && !b.falta && !b.sin_carpeta && !b.copiando ? '<button type="button" class="btn claro" id="mover">Mover la copia</button>' : ''}</div></div>
     </div>
     <div class="maestro" data-panel="espacio">
       <div class="caja zona" id="c-limpieza"><h2>Espacio en el servidor</h2>
@@ -650,7 +652,7 @@ async function ficha(id, aviso, quieto) {
       ${b.guardados != null || b.ultima ? '<div class="caja"><h2>Adjuntos grandes</h2><p class="quieta">Lo que más ocupa en tu copia.</p><button type="button" class="btn claro mini" id="grandes">Ver los más grandes</button></div>' : ''}
       ${b.archivado ? '' : '<div class="caja"><h2>Ya no se usa</h2><p class="quieta">Deja de copiarse y lo copiado se conserva. No borra nada.</p><button type="button" class="btn claro mini" id="archivar">Archivar</button></div>'}
       <div class="caja entera zona"><h2>Quitar o borrar</h2><p class="quieta">Quitar: deja de copiarse y lo copiado se queda. Borrar: elimina lo copiado en este ordenador. Ninguno toca tu correo.</p>
-        <div class="acciones">${u && !b.falta && !b.copiando ? '<button type="button" class="btn peligro" id="borrar-copia">Borrar la copia</button>' : ''}<button type="button" class="btn peligro" id="quitar">Quitar del programa</button></div></div>
+        <div class="acciones">${u && !b.falta && !b.sin_carpeta && !b.copiando ? '<button type="button" class="btn peligro" id="borrar-copia">Borrar la copia</button>' : ''}<button type="button" class="btn peligro" id="quitar">Quitar del programa</button></div></div>
     </div>
 `, quieto, true);
   const abre = cual => {

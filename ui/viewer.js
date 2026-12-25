@@ -1,7 +1,7 @@
 'use strict';
 /* Thebits Mail Viewer: las mismas pantallas, sin nada que copie, borre o restaure.
    Se activa cuando la API es la de viewer.py (tiene «pedir_restauracion»). */
-let buscarDeSiempre;
+let buscarDeSiempre, reintento;
 
 async function modoViewer() {
   document.body.classList.add('viewer');
@@ -25,14 +25,20 @@ async function inicioViewer(aviso) {
       + (b.estado === 'bien' ? '' : ' · La última copia no salió bien: avisa al administrador');
   const anadir = `<button type="button" class="btn ${datos.buzones.length ? 'claro' : 'naranja'}" id="anadir">Añadir carpeta</button>`;
   pinta(`${titulo('Tus buzones', anadir, 'Lee y busca en las copias. Aquí no se puede borrar ni cambiar nada.')}
+    ${datos.sin_red.map(r => `<div class="caja atencion"><h2>No responde una carpeta</h2><p class="ruta">${esc(r)}</p><p>Comprueba que el equipo o el NAS esté encendido y que tengas red o VPN. Se vuelve a intentar solo.</p></div>`).join('')}
     ${datos.buzones.length ? `<div class="caja"><ul class="filas-a">${datos.buzones.map(b => `<li><div><b>${esc(b.correo)}</b><small class="ruta">${esc(estado(b))}</small></div>
       <button type="button" class="btn naranja mini" data-ver="${b.id}">Consultar</button></li>`).join('')}</ul></div>`
-    : '<div class="caja"><p>Elige la carpeta compartida donde están las copias. Si no la sabes, pídesela a quien administra el sistema.</p></div>'}
+    : datos.sin_red.length ? '' : '<div class="caja"><p>Elige la carpeta compartida donde están las copias. Si no la sabes, pídesela a quien administra el sistema.</p></div>'}
     ${datos.mias.length ? `<div class="caja"><h2>Carpetas añadidas</h2><ul class="filas-a">${datos.mias.map((c, i) => `<li><div><small class="ruta">${esc(c)}</small></div>
       <button type="button" class="enlace" data-quitar="${i}">Quitar</button></li>`).join('')}</ul></div>` : ''}
     <div class="caja"><h2>Apariencia</h2><div class="elige" role="group" aria-label="Apariencia">${[['sistema', 'Windows'], ['claro', 'Clara'], ['oscuro', 'Oscura'], ['azul', 'Azul']].map(([v, n]) => `<button type="button" data-tema="${v}" aria-pressed="${preferencias.tema === v}">${n}</button>`).join('')}</div></div>
     <p class="error" id="fallo" role="alert" hidden></p>`);
   if (typeof aviso === 'string') error($('fallo'), aviso);
+  clearTimeout(reintento);
+  if (datos.sin_red.length) {  // solo si sigue en esta pantalla y no hay nada abierto
+    const pantalla = app.firstElementChild;
+    reintento = setTimeout(() => { if (app.firstElementChild === pantalla && !document.querySelector('dialog[open]')) inicioViewer(); }, 5000);
+  }
   $('anadir').onclick = async () => {
     const r = await api.anadir('');
     if (r.error) inicioViewer(r.error);

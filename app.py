@@ -105,7 +105,7 @@ def crear_visor(api, cual):
     import webview
     nueva = webview.create_window(
         f"{TITULO} · {cual['correo']}", recurso("ui/index.html"),
-        width=1280, height=820, min_size=(420, 560), background_color="#F8F8F8")
+        width=1280, height=820, min_size=(420, 560), background_color="#112233")
 
     def visor_datos():
         return cual
@@ -146,7 +146,7 @@ def ventana(minimizada=False):
     escondida = minimizada and bz.preferencias()["bandeja"]  # al encender, solo el icono
     api._ventana = webview.create_window(
         TITULO, recurso("ui/index.html"),
-        width=940, height=720, min_size=(420, 560), background_color="#F8F8F8",
+        width=940, height=720, min_size=(420, 560), background_color="#112233",
         minimized=minimizada and not escondida, hidden=escondida)
     api._ventana.expose(*app_api.publicos(api))
     icono = None

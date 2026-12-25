@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import buscar
+import disco
 import extras
 import para_outlook
 
@@ -64,6 +65,9 @@ class Lectura:
                 continue
             origen = ruta_larga(str(carpeta))
             try:
+                if not disco.responde(carpeta):
+                    faltan.append(correo)
+                    continue
                 if not any(origen.glob("*/carpeta.json")):
                     if hecha:  # sin ninguna copia todavía no es un fallo
                         faltan.append(correo)

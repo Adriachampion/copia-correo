@@ -674,3 +674,19 @@ body.viewer .v-barra.todo #v-mas { display: none; }
 body:not(.viewer) .solo-viewer { display: none; }
 #aviso-admin { width: 100%; resize: none; margin: 4px 0 8px; }
 #e-outlook { overflow-wrap: anywhere; }
+
+/* Arranque: se ve desde el primer instante y se va en cuanto hay pantalla. Solo CSS:
+   no depende de que la aplicación haya contestado todavía. */
+#arranque { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #112233; color: #fff; transition: opacity .25s ease .15s, visibility 0s .4s; }
+#arranque .marco { fill: none; stroke: #fff; stroke-width: 6; stroke-dasharray: 1; animation: traza .6s cubic-bezier(.77, 0, .175, 1) both; }
+#arranque .centro { fill: #ff6644; transform-box: fill-box; transform-origin: center; animation: asienta .4s cubic-bezier(.23, 1, .32, 1) .4s both, late 1.6s ease-in-out .9s infinite; }
+#arranque b { font-size: 20px; font-weight: 600; animation: aparece .4s ease .3s both; }
+#arranque small { font-size: 13px; opacity: 0; animation: aparece .4s ease 6s forwards; }
+body:has(#app > *) #arranque { opacity: 0; visibility: hidden; pointer-events: none; }
+@keyframes traza { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes asienta { from { opacity: 0; transform: scale(.6); } }
+@keyframes late { 50% { transform: scale(.82); } }
+@keyframes aparece { from { opacity: 0; } to { opacity: .9; } }
+@media (prefers-reduced-motion: reduce) {
+  #arranque .marco, #arranque .centro, #arranque b { animation: none; }
+}
