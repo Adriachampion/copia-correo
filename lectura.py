@@ -12,6 +12,7 @@ from pathlib import Path
 
 import buscar
 import extras
+import para_outlook
 
 
 def ruta_larga(ruta):
@@ -107,6 +108,38 @@ class Lectura:
         finally:
             self._exportando = None
         return {"archivos": archivos, "correos": correos, "fallos": fallos, "destino": destino}
+
+    def preparar_outlook(self, datos, destino=""):
+        origen = ruta_larga(str(datos.get("carpeta", "")))
+        if not str(datos.get("carpeta", "")) or not any(origen.glob("*/carpeta.json")):
+            return {"error": "La carpeta no está. ¿Está conectado el disco?"}
+        if datos.get("tipo") not in ("msg", "eml"):
+            return {"error": "Elige para qué Outlook es."}
+        if getattr(self, "_exportando", None):
+            return {"error": "Ya se está exportando. Espera a que termine."}
+        destino = str(destino) or self.elegir_carpeta("")
+        if not destino:
+            return {}
+        self._exportando = [0, 0]
+        try:
+            hecho = para_outlook.preparar(
+                origen, ruta_larga(destino), datos["tipo"], str(datos.get("dir", "")),
+                str(datos.get("correo", "")),
+                lambda hechos, total: setattr(self, "_exportando", [hechos, total]))
+        except para_outlook.RutaLarga:
+            return {"error": "Esa carpeta está demasiado escondida. Elige otra, por ejemplo el Escritorio."}
+        except OSError:
+            return {"error": "No se ha podido escribir en esa carpeta. ¿Queda sitio en el disco?"}
+        finally:
+            self._exportando = None
+        self._preparado = hecho["destino"]
+        return hecho
+
+    def abrir_preparado(self):
+        """Solo la carpeta que se acaba de preparar: la pantalla no elige qué se abre."""
+        with contextlib.suppress(OSError):
+            os.startfile(getattr(self, "_preparado", "") or "")
+        return {}
 
     def estado_exportar(self):
         return getattr(self, "_exportando", None) or []

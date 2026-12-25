@@ -30,6 +30,8 @@ Para quien tiene que leer las copias pero no administrarlas. Abre la carpeta don
 irm https://raw.githubusercontent.com/Adriachampion/copia-correo/main/instalar-viewer.ps1 | iex
 ```
 
+**Correo antiguo de vuelta a Outlook:** dentro de un buzón, «⋯» → «Preparar para Outlook». Deja en una carpeta aparte un archivo por correo (`.msg` para la Outlook clásica, `.eml` para la nueva) y las instrucciones para pasarlos. La copia no se toca.
+
 Para compartir las copias de un equipo o de un NAS:
 
 1. Guarda las copias en una carpeta de red. Si las haces en el propio equipo y las compartes, activa en Ajustes → Thebits Mail Viewer «Preparar también las copias de este equipo».

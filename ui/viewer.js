@@ -43,6 +43,51 @@ async function inicioViewer(aviso) {
   for (const x of app.querySelectorAll('[data-tema]')) x.onclick = async () => { await guardaPreferencias({tema: x.dataset.tema}); inicioViewer(); };
 }
 
+// un correo antiguo, de vuelta a Outlook: se prepara una carpeta aparte y la copia no se toca
+function prepararOutlook(b, dir) {
+  let d = $('dlg-outlook');
+  if (!d) {
+    d = document.createElement('dialog');
+    d.id = 'dlg-outlook';
+    d.setAttribute('aria-labelledby', 't-outlook');
+    document.body.append(d);
+  }
+  const carpeta = dir && $('arbol').querySelector('[aria-current] span');
+  d.innerHTML = `<h2 id="t-outlook">Preparar para Outlook</h2>
+    <p>${carpeta ? `Solo la carpeta «${esc(carpeta.textContent)}»` : 'Todo el correo'} de ${esc(b.correo)}. ¿Qué Outlook usa?</p>
+    <div class="fila centro"><button type="button" class="btn naranja" data-tipo="msg">La clásica</button>
+      <button type="button" class="btn claro" data-tipo="eml">La nueva</button></div>
+    <p class="quieta" id="e-outlook" role="status">Si no sabes cuál es, pregunta a quien administra el sistema.</p>
+    <div class="fila centro"><button type="button" class="btn naranja" id="abrir-outlook" hidden>Abrir la carpeta</button>
+      <button type="button" class="enlace" id="cerrar-outlook">Cerrar</button></div>`;
+  d.showModal();
+  let trabajando = false;
+  d.oncancel = e => { if (trabajando) e.preventDefault(); };
+  $('cerrar-outlook').onclick = () => d.close();
+  $('abrir-outlook').onclick = () => api.abrir_preparado();
+  const botones = d.querySelectorAll('[data-tipo]');
+  for (const x of botones) x.onclick = async () => {
+    const estado = $('e-outlook');
+    trabajando = true;
+    for (const y of [...botones, $('cerrar-outlook')]) y.disabled = true;
+    estado.textContent = 'Elige dónde guardarlo…';
+    const reloj = setInterval(async () => {
+      const [hechos, total] = await api.estado_exportar();
+      if (total && trabajando) estado.textContent = `Preparando ${miles(hechos)} de ${miles(total)}…`;
+    }, 500);
+    const r = await api.preparar_outlook({carpeta: b.carpeta, dir, correo: b.correo, tipo: x.dataset.tipo});
+    clearInterval(reloj);
+    trabajando = false;
+    for (const y of [...botones, $('cerrar-outlook')]) y.disabled = false;
+    if (!r.destino) { estado.textContent = r.error || ''; return; }
+    for (const y of botones) y.hidden = true;
+    $('abrir-outlook').hidden = false;
+    estado.textContent = `${plural(r.correos, 'correo listo', 'correos listos')} en ${r.destino}. Dentro tienes cómo pasarlo a Outlook.`
+      + (r.fallos ? ` ${miles(r.fallos)} no se han podido leer.` : '')
+      + (r.grandes ? ` ${plural(r.grandes, 'pesa', 'pesan')} más de 14 MB y la nueva Outlook no los importará.` : '');
+  };
+}
+
 // restaurar es cosa del administrador: se explica y se le deja el aviso escrito
 async function pedirRestaurar(b, solo, cuantos) {
   let que = plural(cuantos || (solo || []).length, 'correo', 'correos');

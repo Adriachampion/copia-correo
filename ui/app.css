@@ -671,4 +671,6 @@ select[data-frecuencia] { width: auto; flex: none; margin: 0; }
 /* Thebits Mail Viewer: solo consultar */
 body.viewer :is([data-ir=buzones], [data-ir=recuperar], [data-ir=actividad], [data-ir=ajustes], [data-ir=ayuda], #otra-ventana, [data-accion=abrircopia], [data-accion=importar], #cola, #nueva-v) { display: none; }
 body.viewer .v-barra.todo #v-mas { display: none; }
+body:not(.viewer) .solo-viewer { display: none; }
 #aviso-admin { width: 100%; resize: none; margin: 4px 0 8px; }
+#e-outlook { overflow-wrap: anywhere; }

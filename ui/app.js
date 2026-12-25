@@ -778,6 +778,7 @@ async function explorar(id) {
         <nav class="arbol" id="arbol" aria-label="Carpetas"></nav>
         <div id="v-otros" hidden>
         ${todo ? '' : '<button type="button" class="enlace" id="mbox" data-tip="Un archivo por carpeta, para Thunderbird y otros programas">Exportar a MBOX</button>'}
+        ${todo ? '' : '<button type="button" class="enlace solo-viewer" id="outlook">Preparar para Outlook</button>'}
         <button type="button" class="enlace" data-accion="abrircopia" data-tip="Una copia hecha en otro ordenador o guardada en un NAS">Abrir otra copia</button>
         <button type="button" class="enlace" data-accion="importar" data-tip="Outlook (PST u OST), MBOX o EML">Abrir un archivo</button>
         </div>
@@ -981,6 +982,7 @@ async function explorar(id) {
     $('mbox').disabled = false;
     estado.textContent = r.error || (r.destino ? `${plural(r.correos, 'correo', 'correos')} en ${plural(r.archivos, 'archivo', 'archivos')}, en ${r.destino}.${r.fallos ? ` ${miles(r.fallos)} no se han podido leer.` : ''}` : '');
   };
+  if ($('outlook')) $('outlook').onclick = () => prepararOutlook(b, h.dir);
   $('desmarcar').onclick = () => {
     h.marcados.clear();
     for (const casilla of $('correos').querySelectorAll('input')) casilla.checked = false;
